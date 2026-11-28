@@ -839,6 +839,9 @@ function Test-Criterion {
             }
             $PSHost = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell' }
             $anyRan = $false
+            # One check file may be the evidence for several lessons (a project
+            # often keeps a single check-lessons.ps1). Run each file once.
+            $ranPaths = @{}
             foreach ($raw in [System.IO.File]::ReadAllLines($promotedFile, [System.Text.Encoding]::UTF8)) {
                 $line = $raw.Trim()
                 if (-not $line -or $line.StartsWith('#')) { continue }
@@ -847,16 +850,30 @@ function Test-Criterion {
                 $rel = $m.Groups['p'].Value.Trim()
                 $full = Join-Path $ProjectRoot ($rel -replace '/', '\')
                 if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
+                if ($ranPaths.ContainsKey($full.ToLowerInvariant())) { continue }
+                $ranPaths[$full.ToLowerInvariant()] = $true
                 $anyRan = $true
                 Write-Host ("  [lesson-check] running {0}" -f $rel) -ForegroundColor Cyan
-                $out = & $PSHost -NoProfile -ExecutionPolicy Bypass -File $full -Root $ProjectRoot 2>&1
+                if ($full -match '\.py$') {
+                    # A .py check is legal (metrics -LessonGate accepts .ps1/.py);
+                    # running it through powershell would always fail.
+                    $pyHost = ''
+                    if (Get-Command python3 -ErrorAction SilentlyContinue) { $pyHost = 'python3' }
+                    elseif (Get-Command python -ErrorAction SilentlyContinue) { $pyHost = 'python' }
+                    if (-not $pyHost) {
+                        return @{ Ok=$false; Detail=("lesson check is .py but no python3/python on PATH: $rel") }
+                    }
+                    $out = & $pyHost $full -Root $ProjectRoot 2>&1
+                } else {
+                    $out = & $PSHost -NoProfile -ExecutionPolicy Bypass -File $full -Root $ProjectRoot 2>&1
+                }
                 $code = $LASTEXITCODE
                 if ($code -ne 0) {
                     $tail = (@($out | Where-Object { $_ -match '\S' } | Select-Object -Last 2) -join ' / ')
                     return @{ Ok=$false; Detail=("lesson check failed: $rel -> exit $code" + $(if ($tail) { "; $tail" })) }
                 }
             }
-            if ($anyRan) { return @{ Ok=$true; Detail='repeated lessons have checks; stage10-mounted checks ran clean' } }
+            if ($anyRan) { return @{ Ok=$true; Detail=("repeated lessons have checks; {0} stage10-mounted check file(s) ran clean" -f $ranPaths.Count) } }
             return @{ Ok=$true; Detail='repeated lessons have checks' }
         }
         'corrections-attributed' {

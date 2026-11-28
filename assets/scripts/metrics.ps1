@@ -956,7 +956,8 @@ if (Test-Path -LiteralPath $promotedPath) {
 if ($LessonGate) {
     $bad = @()
     # stage-gate stage 10 executes checks mounted at stage10 by reading the same
-    # promoted file; verify the wiring from both sides so neither can drift.
+    # promoted file; verify that the installed gate carries that runner so a
+    # mount can never point at a gate that will not execute it.
     $stageGatePath = Join-Path $rootPath 'scripts\stage-gate.ps1'
     $stageGateText = ''
     if (Test-Path -LiteralPath $stageGatePath -PathType Leaf) {
@@ -1018,10 +1019,15 @@ if ($LessonGate) {
         # orphan check that will never run.
         switch ($c.Gate) {
             'stage10' {
+                # stage-gate.ps1 is package-owned: an upgrade replaces it, so
+                # per-project wiring written into it cannot survive. The mount
+                # is live when the installed script carries the generic runner
+                # that reads gate=stage10 lines from the promoted file. That is
+                # a capability check, not a per-lesson reference check.
                 if (-not $stageGateText) {
                     $bad += "$k mounts at stage10 but scripts\stage-gate.ps1 is missing"
-                } elseif ($stageGateText -notmatch [regex]::Escape($k)) {
-                    $bad += "$k mounts at stage10 but stage-gate.ps1 does not reference it (add a lessons-check step that runs $($c.Path))"
+                } elseif ($stageGateText -notmatch 'lessons-promoted\.txt' -or $stageGateText -notmatch 'gate=stage10') {
+                    $bad += "$k mounts at stage10 but scripts\stage-gate.ps1 has no stage10 lesson runner (old install); upgrade the harness and stage 10 will execute $($c.Path)"
                 }
             }
             'redline' {

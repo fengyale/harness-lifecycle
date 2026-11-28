@@ -274,6 +274,12 @@
       "why": "metrics 必须解析 _small.md 并在 tracked 的 .harness/lessons.md 生成索引，团队才能共享。"
     },
     {
+      "id": "stage10-lesson-runner",
+      "file": "assets/scripts/stage-gate.ps1",
+      "patterns": ["lessons-promoted.txt", "gate=stage10", "lesson-check] running"],
+      "why": "metrics -LessonGate 用「已装 stage-gate 是否带通用执行器」判断 gate=stage10 挂载点是否真的会跑（stage-gate 是包属文件，升级会覆盖，所以不能要求项目往里写 lesson id）。这三个标记是能力探测锚点：改名/删执行器会让存量项目的挂载点被判成「旧安装」，或升级后检查静默不再执行。"
+    },
+    {
       "id": "upgrade-cleanup",
       "file": "assets/scripts/update-harness.ps1",
       "patterns": ["KeepBackup", "PruneBackups"],

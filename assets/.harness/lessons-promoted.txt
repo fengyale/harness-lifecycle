@@ -10,7 +10,12 @@
 #   # fails-when: <the change that makes this check red>
 # Legal mounts (gate=):
 #   stage10 - stage-gate stage 10 EXECUTES the check script at task close;
-#             use for composite checks that need a command or file inspection
+#             use for composite checks that need a command or file inspection.
+#             The check is called with -Root <project root>; .ps1 and .py are
+#             both supported, and one file may carry several lessons (it runs
+#             once). The runner lives in the package-owned stage-gate.ps1, so
+#             do NOT edit that script to wire a lesson: upgrade the harness
+#             instead, and the mount goes live.
 #   redline - the check is a pattern inside scripts/red-line-rules.json;
 #             pre-commit enforces it on staged new lines
 #   skill   - the lesson lives in a rule/skill body; guidance layer, the id

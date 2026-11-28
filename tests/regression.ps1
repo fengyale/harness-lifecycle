@@ -455,29 +455,51 @@ $lp = $lp -replace 'duplicate lesson blocked', 'duplicate lesson blocked :: gate
 Set-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value $lp.TrimEnd() -Encoding UTF8
 Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj; LessonGate = $true } | Out-Null
 if ($LASTEXITCODE -eq 0) { Write-Host "LESSON GATE ACCEPTED AN UNKNOWN MOUNT" -ForegroundColor Red; $script:fail++ }
-# gate=stage10 requires the stage-gate script to reference the check file.
+# gate=stage10 is a CAPABILITY check: stage-gate.ps1 is package-owned and an
+# upgrade replaces it, so a per-project comment written into it cannot survive.
+# The mount is live when the installed gate carries the generic runner that
+# reads gate=stage10 lines from the promoted file.
 $lp = $lp -replace ':: gate=nowhere', ':: gate=stage10'
 Set-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value $lp.TrimEnd() -Encoding UTF8
 Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj; LessonGate = $true } | Out-Null
-if ($LASTEXITCODE -eq 0) { Write-Host "LESSON GATE ACCEPTED AN UNWIRED stage10 MOUNT" -ForegroundColor Red; $script:fail++ }
-# Wire it for real: stage 10 lists the check file, the mount validates, and the
-# check itself runs (and passes) inside lessons-asserted.
+if ($LASTEXITCODE -ne 0) { Write-Host "LESSON GATE REJECTED A stage10 MOUNT ON A CAPABLE GATE" -ForegroundColor Red; $script:fail++ }
+# An old gate without the runner must be rejected with an upgrade instruction.
 $sgPath = "$proj\scripts\stage-gate.ps1"
-$sg = Get-Content -LiteralPath $sgPath -Raw -Encoding UTF8
-$sg = $sg -replace [regex]::Escape("'distill-recorded' {"), ("'distill-recorded' {`r`n            # lesson: dup-lesson wired check file: scripts/check-dup.ps1")
+$sg = [System.IO.File]::ReadAllText($sgPath, [System.Text.Encoding]::UTF8)
+$sgStub = "# old stage-gate: no stage10 lesson runner`r`nparam([string]`$Stage='',[string]`$Feature='',[string]`$Root=(Get-Location).Path,[switch]`$All,[switch]`$ListStages,[switch]`$NoExit)`r`nexit 0`r`n"
+[System.IO.File]::WriteAllText($sgPath, $sgStub, (New-Object System.Text.UTF8Encoding($false)))
+$oldMountOut = Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj; LessonGate = $true } | Out-String
+if ($LASTEXITCODE -eq 0) { Write-Host "LESSON GATE ACCEPTED A stage10 MOUNT ON AN OLD GATE" -ForegroundColor Red; $script:fail++ }
+elseif ($oldMountOut -notmatch 'no stage10 lesson runner') { Write-Host "OLD-GATE REJECTION DID NOT SAY WHY" -ForegroundColor Red; $script:fail++ }
 [System.IO.File]::WriteAllText($sgPath, $sg, (New-Object System.Text.UTF8Encoding($false)))
-Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj; LessonGate = $true } | Out-Null
-if ($LASTEXITCODE -ne 0) { Write-Host "LESSON GATE REJECTED A WIRED stage10 MOUNT" -ForegroundColor Red; $script:fail++ }
-# The runtime side: a stage10-mounted check that exits 1 must block stage 10.
-Set-Content -LiteralPath "$proj\scripts\check-dup.ps1" -Value @('# lesson: dup-lesson', '# fails-when: always red in this scenario', 'exit 1') -Encoding ASCII
+# Runtime side 1: two lessons sharing one check file run that file once.
+Add-Content -LiteralPath "$proj\.harness\changes\_small.md" -Value @(
+    ('| {0} | dup-c | L1 | none | 1 | 0 | dup-lesson-two -- first | demo | c |' -f $smallDate),
+    ('| {0} | dup-d | L1 | none | 1 | 0 | dup-lesson-two -- second | demo | d |' -f $smallDate)
+) -Encoding UTF8
+Add-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value 'dup-lesson-two :: check=scripts/check-dup.ps1::same file as dup-lesson :: gate=stage10' -Encoding UTF8
+# One check file, two lessons: both ids must be named for -LessonGate, and the
+# shared file must still run only once.
+Set-Content -LiteralPath "$proj\scripts\check-dup.ps1" -Value @('# lesson: dup-lesson', '# lesson: dup-lesson-two', '# fails-when: a summary records the same lesson id twice and this suite must exit 1', 'exit 0') -Encoding ASCII
+$out10ok = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '10'; Feature = 'demo' } | Out-String
+$ranCount = ([regex]::Matches($out10ok, [regex]::Escape('[lesson-check] running scripts/check-dup.ps1'))).Count
+if ($LASTEXITCODE -ne 0) { Write-Host "STAGE 10 BLOCKED ON A PASSING LESSON CHECK" -ForegroundColor Red; $script:fail++ }
+elseif ($ranCount -ne 1) { Write-Host "SHARED CHECK FILE RAN $ranCount TIME(S), EXPECTED 1" -ForegroundColor Red; $script:fail++ }
+else { Write-Host 'ok: stage 10 runs a shared stage10 check exactly once' }
+# Runtime side 2: a stage10-mounted check that exits 1 must block stage 10.
+Set-Content -LiteralPath "$proj\scripts\check-dup.ps1" -Value @('# lesson: dup-lesson', '# lesson: dup-lesson-two', '# fails-when: always red in this scenario', 'exit 1') -Encoding ASCII
 $out10 = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '10'; Feature = 'demo' } | Out-String
 if ($LASTEXITCODE -ne 1) { Write-Host "STAGE 10 IGNORED A FAILING stage10-MOUNTED LESSON CHECK" -ForegroundColor Red; $script:fail++ }
 elseif ($out10 -notmatch 'lesson check failed') { Write-Host "STAGE 10 FAILED WITHOUT NAMING THE LESSON CHECK" -ForegroundColor Red; $script:fail++ }
 else { Write-Host 'ok: stage 10 runs stage10-mounted lesson checks' }
-# Restore the passing check so later steps stay green.
+# Restore the passing check and the single-lesson fixture so later steps stay green.
 Set-Content -LiteralPath "$proj\scripts\check-dup.ps1" -Value @('# lesson: dup-lesson', '# fails-when: a summary records the same lesson id twice and this suite must exit 1', 'exit 0') -Encoding ASCII
-$sg = $sg -replace [regex]::Escape("`r`n            # lesson: dup-lesson wired check file: scripts/check-dup.ps1"), ''
-[System.IO.File]::WriteAllText($sgPath, $sg, (New-Object System.Text.UTF8Encoding($false)))
+$lp = Get-Content "$proj\.harness\lessons-promoted.txt" -Raw -Encoding UTF8
+$lp = $lp -replace '(?m)^dup-lesson-two ::[^\r\n]*\r?\n?', ''
+Set-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value $lp.TrimEnd() -Encoding UTF8
+$small = Get-Content "$proj\.harness\changes\_small.md" -Raw -Encoding UTF8
+$small = $small -replace '(?m)^\|[^\r\n]*dup-lesson-two[^\r\n]*\r?\n?', ''
+Set-Content -LiteralPath "$proj\.harness\changes\_small.md" -Value $small.TrimEnd() -Encoding UTF8
 
 Step 'sql_review: a pass verdict cannot hide unverified layers'
 $sumPath = "$proj\.harness\changes\demo\summary.md"
