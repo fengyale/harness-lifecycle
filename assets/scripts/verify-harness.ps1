@@ -43,7 +43,10 @@
 [CmdletBinding()]
 param(
     [string]$Root = (Get-Location).Path,
-    [int]$MaxAgentsLines = 150,
+    # The resident file must stay thin ("does every turn need to read this?"),
+    # but there is no meaningful fixed line count. This is only a runaway
+    # backstop: exceeding it is a WARN, never a FAIL.
+    [int]$MaxAgentsLines = 250,
     [switch]$Quiet,
     [switch]$IgnoreHooks,
     [switch]$UpgradeReport,
@@ -796,10 +799,12 @@ if ($sqlGateInvalid) {
 # ------------------------------------------------------------------ 8 resident
 if (Test-Path -LiteralPath $agentsPath) {
     $lineCount = ([System.IO.File]::ReadAllLines($agentsPath, [System.Text.Encoding]::UTF8)).Count
+    # Thin-resident is a principle, not a number; the budget here is only a
+    # runaway backstop, so exceeding it warns instead of failing.
     if ($lineCount -le $MaxAgentsLines) {
-        Add-Result 'resident' 'PASS' "AGENTS.md $lineCount line(s) (budget $MaxAgentsLines)"
+        Add-Result 'resident' 'PASS' "AGENTS.md $lineCount line(s) (backstop $MaxAgentsLines)"
     } else {
-        Add-Result 'resident' 'WARN' "AGENTS.md $lineCount line(s) exceeds budget $MaxAgentsLines"
+        Add-Result 'resident' 'WARN' "AGENTS.md $lineCount line(s) exceeds the runaway backstop $MaxAgentsLines; move per-turn-optional content into rules/ or skills/"
     }
 }
 

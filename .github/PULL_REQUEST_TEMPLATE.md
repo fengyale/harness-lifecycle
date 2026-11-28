@@ -55,7 +55,7 @@ new entry prevents.
 ## Checklist
 
 - [ ] `.ps1` files are pure ASCII, or UTF-8 with exactly one BOM
-- [ ] `AGENTS.md` is still under the 150-line budget
+- [ ] `AGENTS.md` stays thin: per-turn-only content, no per-turn-optional content added
 - [ ] `AGENTS.md` contains all five sections: 技术栈 / 必跑命令 / 红线 / 文件索引 / AI 编码纪律
 - [ ] No rule was added without a matching entry in `red-line-rules.json`
 - [ ] The change works on Windows PowerShell 5.1

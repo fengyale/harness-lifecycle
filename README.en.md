@@ -170,7 +170,7 @@ The first `verify-harness.ps1` after an upgrade may report `skills-registry`: sk
 ![installed layout](docs/installed-layout.png)
 
 ```text
-AGENTS.md                    the only resident file (<=150 lines): stack, commands, red lines, index, discipline
+AGENTS.md                    the only resident file (keep it thin, per-turn-only): stack, commands, red lines, index, discipline
 .harness/
   rules/                     coding conventions, structure, development flow
   skills/                    skill bodies, loaded on demand through platform entries
@@ -234,7 +234,7 @@ After installation every task follows the same loading chain, and no rule gets d
 
 | Layer | Where | When it enters context |
 | --- | --- | --- |
-| **Resident** | `AGENTS.md`: stack, commands, red lines, file index, mandatory skills | Every turn (≤150 lines) |
+| **Resident** | `AGENTS.md`: stack, commands, red lines, file index, mandatory skills | Every turn (keep it thin, per-turn-only) |
 | **Trigger** | `name` + `description` of each installed skill (the platform matches only these) | The list is always present; **the body loads only when it matches the task** |
 | **Reference** | `.harness/rules`, `wiki`, `modules` pointed to by the skill body | Only when the body tells you to read them |
 
@@ -299,7 +299,7 @@ No data is marked `n/a` / `unknown`, never invented. `metrics.ps1 -SelfTest` ver
 
 ## What it changes
 
-- **The resident layer stays small**: `AGENTS.md` stays within 150 lines; details live in rules, wiki pages and module cards loaded on demand.
+- **The resident layer stays small**: `AGENTS.md` stays thin (index and discipline only, no fixed line-count target); details live in rules, wiki pages and module cards loaded on demand.
 - **The gate has a real interception point**: git hooks do not depend on an editor; `pre-commit` and `pre-merge-commit` both run the red-line scan, and `post-commit` records bypasses.
 - **Stage gates are decidable**: 10 stages; compile and test criteria really run the commands in `AGENTS.md`. A missing row is BLOCKED, a placeholder row is SKIP, a non-zero exit is BLOCKED.
 - **Project claims need evidence**: without E1/E2, content may only be written as `TODO(待确认)` and cannot enter a skill body.

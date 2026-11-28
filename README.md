@@ -171,7 +171,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File <新包>\assets\upgrade\upgr
 ![安装后的目录结构](docs/installed-layout.png)
 
 ```text
-AGENTS.md                    唯一常驻文件（≤150 行）：技术栈、必跑命令、红线、索引、纪律
+AGENTS.md                    唯一常驻文件（要薄，只放每轮必须）：技术栈、必跑命令、红线、索引、纪律
 .harness/
   rules/                     编码规范、工程结构、开发流程
   skills/                    技能正文，按需加载，由平台入口链接
@@ -235,7 +235,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 
 | 层 | 在哪里 | 什么时候进上下文 |
 | --- | --- | --- |
-| **常驻** | `AGENTS.md`：技术栈、必跑命令、红线、文件索引、必上技能 | 每轮都在（≤150 行） |
+| **常驻** | `AGENTS.md`：技术栈、必跑命令、红线、文件索引、必上技能 | 每轮都在（要薄，只放每轮必须） |
 | **触发** | 已装技能的 `name` + `description`（平台只按这两个匹配） | 技能清单每轮在场；**命中当前任务才加载正文** |
 | **引用** | 技能正文里指到的 `.harness/rules`、`wiki`、`modules` | 正文让你读时才读 |
 
@@ -300,7 +300,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 
 ## 它改了什么
 
-- **常驻层只保留每轮必读的内容**：`AGENTS.md` 控制在 150 行内，细节放进按需加载的规则、wiki 和模块卡。
+- **常驻层只保留每轮必读的内容**：`AGENTS.md` 保持要薄（只放索引与纪律，不设固定行数指标），细节放进按需加载的规则、wiki 和模块卡。
 - **门禁有真实拦截点**：git hook 不依赖编辑器，`pre-commit` 与 `pre-merge-commit` 都调用红线扫描；`post-commit` 记录绕过。
 - **阶段门可判定**：10 个阶段，编译与测试判据会真跑 `AGENTS.md` 里的命令；整行缺失 BLOCKED，占位行 SKIP，退出码非 0 BLOCKED。
 - **项目断言要有证据**：没有 E1/E2 的内容只能写 `TODO(待确认)`，不能进技能正文。

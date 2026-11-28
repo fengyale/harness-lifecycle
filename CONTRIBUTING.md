@@ -35,7 +35,8 @@ What does not belong here:
 - Prefer PowerShell 5.1 compatible syntax; do not assume `pwsh` 7 or `$IsLinux`.
 - A rule that lives in more than one file must be added to
   `tools/package-contract.json` so the copies cannot drift.
-- Keep `AGENTS.md` under the 150-line budget; the template is the source of that budget.
+- Keep `AGENTS.md` thin: per-turn-only content (index and discipline), no fixed
+  line-count target; `verify-harness` warns past a runaway backstop only.
 
 ## Changing a gate rule
 
