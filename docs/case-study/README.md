@@ -213,9 +213,9 @@ rule-without-load-path
 写进 summary.md
    ↓  metrics.ps1 统计同一 lesson_id 的出现次数
 第 2 次出现
-   ↓  脚本直接给出结论:"promote it into a rule, a gate or a skill"
-你把它写成规则 / 门禁 / 技能
-   ↓  把 id 追加进 promoted.txt
+   ↓  脚本提示沉淀:按教训类型选去向(边界→规则、做法→技能、事实→wiki、模块坑→模块卡;过三条准入才升门禁)
+你把它写进对应的规则 / 技能 / wiki / 模块卡
+   ↓  按 gate= 格式登记进 promoted.txt(晋升必须带挂载点)
 verify-harness 不再提示(但仍统计次数)
 ```
 
