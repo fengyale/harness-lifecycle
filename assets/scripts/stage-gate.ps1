@@ -823,9 +823,41 @@ function Test-Criterion {
             # lessons.md / reviews.md still describe the previous task.
             & powershell -NoProfile -ExecutionPolicy Bypass -File $mp -Root $ProjectRoot 2>&1 | Out-Null
             $lg = & powershell -NoProfile -ExecutionPolicy Bypass -File $mp -Root $ProjectRoot -LessonGate 2>&1
-            if ($LASTEXITCODE -eq 0) { return @{ Ok=$true; Detail='repeated lessons have checks' } }
-            $first = @($lg | Where-Object { $_ -match '\[FAIL\]' } | Select-Object -First 1)
-            return @{ Ok=$false; Detail=("repeated lesson without a check: " + $first) }
+            if ($LASTEXITCODE -ne 0) {
+                $first = @($lg | Where-Object { $_ -match '\[FAIL\]' } | Select-Object -First 1)
+                return @{ Ok=$false; Detail=("repeated lesson without a wired check: " + $first) }
+            }
+            # Lesson checks mounted at stage10 (gate=stage10 in
+            # .harness/lessons-promoted.txt) are EXECUTED here: promotion without
+            # an execution point is the third occurrence of the same pit. A check
+            # that exits non-zero blocks stage 10 with its own output as the fix
+            # task. This is the only runtime these composite checks have; pre-commit
+            # cannot run them (they may need a build), guidance cannot enforce them.
+            $promotedFile = Join-Path $ProjectRoot '.harness\lessons-promoted.txt'
+            if (-not (Test-Path -LiteralPath $promotedFile)) {
+                return @{ Ok=$true; Detail='repeated lessons have checks' }
+            }
+            $PSHost = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell' }
+            $anyRan = $false
+            foreach ($raw in [System.IO.File]::ReadAllLines($promotedFile, [System.Text.Encoding]::UTF8)) {
+                $line = $raw.Trim()
+                if (-not $line -or $line.StartsWith('#')) { continue }
+                $m = [regex]::Match($line, '^[A-Za-z0-9][A-Za-z0-9_.\-]*\s*::\s*check=(?<p>[^:]+?)::.*?(?i)gate=stage10')
+                if (-not $m.Success) { continue }
+                $rel = $m.Groups['p'].Value.Trim()
+                $full = Join-Path $ProjectRoot ($rel -replace '/', '\')
+                if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
+                $anyRan = $true
+                Write-Host ("  [lesson-check] running {0}" -f $rel) -ForegroundColor Cyan
+                $out = & $PSHost -NoProfile -ExecutionPolicy Bypass -File $full -Root $ProjectRoot 2>&1
+                $code = $LASTEXITCODE
+                if ($code -ne 0) {
+                    $tail = (@($out | Where-Object { $_ -match '\S' } | Select-Object -Last 2) -join ' / ')
+                    return @{ Ok=$false; Detail=("lesson check failed: $rel -> exit $code" + $(if ($tail) { "; $tail" })) }
+                }
+            }
+            if ($anyRan) { return @{ Ok=$true; Detail='repeated lessons have checks; stage10-mounted checks ran clean' } }
+            return @{ Ok=$true; Detail='repeated lessons have checks' }
         }
         'corrections-attributed' {
             # Accepted shapes: a bare "corrections: 3" and the template's

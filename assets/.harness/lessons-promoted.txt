@@ -2,17 +2,32 @@
 # metrics.ps1 reads this file. Keep it tracked so every clone sees the same
 # "already promoted" status.
 #
-# A promoted lesson must carry the check that makes it impossible to repeat:
-#   lesson-id :: check=<path relative to the project root>::<what the check proves>
+# A promoted lesson must carry the check that makes it impossible to repeat,
+# AND the mount that runs it. Full line shape:
+#   lesson-id :: check=<path>::<what the check proves> :: gate=<mount>
 # The check file must also contain, as comments:
 #   # lesson: <lesson-id>
 #   # fails-when: <the change that makes this check red>
+# Legal mounts (gate=):
+#   stage10 - stage-gate stage 10 EXECUTES the check script at task close;
+#             use for composite checks that need a command or file inspection
+#   redline - the check is a pattern inside scripts/red-line-rules.json;
+#             pre-commit enforces it on staged new lines
+#   skill   - the lesson lives in a rule/skill body; guidance layer, the id
+#             names a .md path; no runtime enforcement (by design)
+# A promotion WITHOUT gate= is rejected by metrics.ps1 -LessonGate: a check
+# nobody runs is the same pit a third time.
+#
 # Plain "lesson-id" lines still count as promoted, but metrics.ps1 -LessonGate
 # (run by verify-harness and stage 10) rejects a repeated lesson that has no
 # usable check. The fails-when line is the claim a reviewer reproduces; it is not
 # proof by itself.
-# Example:
-#   gate-binding-too-strict :: check=tests/test-update.ps1::merged rows keep project names
-#   # in tests/test-update.ps1:
-#   # lesson: gate-binding-too-strict
-#   # fails-when: the merge replaces a project rule name with the template cell
+# Examples:
+#   sql-param-mismatch :: check=scripts/check-sql-param.ps1::placeholder count equals bind count :: gate=stage10
+#     # in scripts/check-sql-param.ps1:
+#     # lesson: sql-param-mismatch
+#     # fails-when: a template row binds fewer parameters than it declares
+#   gate-binding-too-strict :: check=tests/test-update.ps1::merged rows keep project names :: gate=skill
+#     # in tests/test-update.ps1:
+#     # lesson: gate-binding-too-strict
+#     # fails-when: the merge replaces a project rule name with the template cell

@@ -907,10 +907,14 @@ foreach ($t in $allTasks) {
 
 # lessons already promoted stop nagging (but keep being counted).
 # Two line shapes are accepted:
-#   lesson-id
-#   lesson-id :: check=<path relative to the project root>::<what the check proves>
-# Only the second turns a lesson into something that can fail again; -LessonGate
-# refuses the first for any lesson that repeated.
+#   lesson-id :: check=<path>::<label>
+#   lesson-id :: check=<path>::<label> :: gate=<mount>
+# gate= names the MOUNTING POINT that actually runs the check. Without it a
+# promotion is an orphan: the check file exists, nothing ever executes it, and
+# the same pit is hit a third time. Legal mounts:
+#   stage10  - stage-gate stage 10 runs the check at task close (composite checks)
+#   redline  - the check is a pattern inside scripts/red-line-rules.json (pre-commit)
+#   skill    - the lesson lives in a skill/rule body (guidance layer, no runtime)
 $promoted = @()
 $promotedChecks = @{}
 if (Test-Path -LiteralPath $promotedPath) {
@@ -920,52 +924,119 @@ if (Test-Path -LiteralPath $promotedPath) {
         $id = $line
         $checkPath = ''
         $checkLabel = ''
+        $gate = ''
         $m = [regex]::Match($line, '^([A-Za-z0-9][A-Za-z0-9_.\-]*)\s*::\s*check=(.+?)::(.*)$')
         if ($m.Success) {
             $id = $m.Groups[1].Value
             $checkPath = $m.Groups[2].Value.Trim()
-            $checkLabel = $m.Groups[3].Value.Trim()
+            $tail = $m.Groups[3].Value.Trim()
+            $g = [regex]::Match($tail, '(?i)(?:^|\s)gate=([A-Za-z0-9_\-]+)')
+            if ($g.Success) {
+                $gate = $g.Groups[1].Value.ToLowerInvariant()
+                # gate= is a declaration, not the label; keep the label readable.
+                $checkLabel = ($tail -replace [regex]::Escape($g.Value), '').Trim(' ', ':', ';').Trim()
+            } else {
+                $checkLabel = $tail
+            }
         }
         if ($promoted -notcontains $id) { $promoted += $id }
-        $promotedChecks[$id] = [pscustomobject]@{ Path = $checkPath; Label = $checkLabel }
+        $promotedChecks[$id] = [pscustomobject]@{ Path = $checkPath; Label = $checkLabel; Gate = $gate }
     }
 }
 
 # -LessonGate: the only mechanically enforceable part of "persist on the second
 # occurrence". A repeated lesson whose promotion has no check path is still just
-# a note -- it will be forgotten again.
+# a note -- it will be forgotten again. Since gate= mounts were introduced, a
+# promotion must also name WHERE the check runs; the mount is verified against
+# the project so "promoted but never executed" becomes impossible to register.
 if ($LessonGate) {
     $bad = @()
+    # stage-gate stage 10 executes checks mounted at stage10 by reading the same
+    # promoted file; verify the wiring from both sides so neither can drift.
+    $stageGatePath = Join-Path $rootPath 'scripts\stage-gate.ps1'
+    $stageGateText = ''
+    if (Test-Path -LiteralPath $stageGatePath -PathType Leaf) {
+        $stageGateText = [System.IO.File]::ReadAllText($stageGatePath, [System.Text.Encoding]::UTF8)
+    }
+    $redlinePath = Join-Path $rootPath 'scripts\red-line-rules.json'
+    $redlineText = ''
+    if (Test-Path -LiteralPath $redlinePath -PathType Leaf) {
+        $redlineText = [System.IO.File]::ReadAllText($redlinePath, [System.Text.Encoding]::UTF8)
+    }
     foreach ($k in ($lessonCounts.Keys | Sort-Object)) {
         if ($lessonCounts[$k] -lt 2) { continue }
         $c = $promotedChecks[$k]
         if (-not $c) {
             $bad += "$k repeated $($lessonCounts[$k])x and is not promoted"
-        } elseif (-not $c.Path) {
+            continue
+        }
+        if (-not $c.Path) {
             $bad += "$k is promoted without a check (add ':: check=<file>::<label>')"
-        } elseif ($c.Path -match '\.\.' -or $c.Path -match '^[A-Za-z]:') {
+            continue
+        }
+        if (-not $c.Gate) {
+            $bad += "$k is promoted without a mount (add ':: gate=stage10' / 'gate=redline' / 'gate=skill'); a check nobody runs is the same pit a third time"
+            continue
+        }
+        $checkOk = $true
+        if ($c.Path -match '\.\.' -or $c.Path -match '^[A-Za-z]:') {
             $bad += "$k check path escapes the project root: $($c.Path)"
-        } elseif ($c.Path -notmatch '\.(ps1|py)$') {
+            $checkOk = $false
+        } elseif ($c.Gate -ne 'skill' -and $c.Path -notmatch '\.(ps1|py)$') {
             # A doc or a directory proves nothing: the check has to be something
             # that can fail. Gate and test scripts are the only executable forms.
-            $bad += "$k check must be a .ps1/.py check, not '$($c.Path)'"
-        } else {
+            # gate=skill is guidance: the "check" may be a rule/skill doc path.
+            $bad += "$k check must be a .ps1/.py check (or mount at gate=skill), not '$($c.Path)'"
+            $checkOk = $false
+        } elseif (Test-Path -LiteralPath (Join-Path $rootPath ($c.Path -replace '/', '\')) -PathType Leaf) {
             $full = Join-Path $rootPath ($c.Path -replace '/', '\')
-            if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
-                $bad += "$k points at a missing check file: $($c.Path)"
-            } else {
-                # Existence is not relevance. Requiring the id inside the check
-                # file turns "this test covers that lesson" into something a
-                # reader (human or reviewer agent) can audit, and a mis-wired
-                # path fails instead of silently pointing at an unrelated script.
-                $checkText = [System.IO.File]::ReadAllText($full, [System.Text.Encoding]::UTF8)
-                if ($checkText -notmatch [regex]::Escape($k)) {
-                    $bad += "$k check file does not mention the lesson id: $($c.Path) (add the id as a comment, e.g. '# lesson: $k')"
-                } elseif ($checkText -notmatch '(?m)^\s*#\s*fails-when:\s*\S') {
-                    # Naming the mutation is the cheapest auditable claim: the
-                    # reviewer can reproduce it instead of trusting a comment.
-                    $bad += "$k check file does not declare when it fails (add '# fails-when: <what makes this check red>')"
+            # Existence is not relevance. Requiring the id inside the check
+            # file turns "this test covers that lesson" into something a
+            # reader (human or reviewer agent) can audit, and a mis-wired
+            # path fails instead of silently pointing at an unrelated script.
+            $checkText = [System.IO.File]::ReadAllText($full, [System.Text.Encoding]::UTF8)
+            if ($checkText -notmatch [regex]::Escape($k)) {
+                $bad += "$k check file does not mention the lesson id: $($c.Path) (add the id as a comment, e.g. '# lesson: $k')"
+                $checkOk = $false
+            } elseif ($checkText -notmatch '(?m)^\s*#\s*fails-when:\s*\S') {
+                # Naming the mutation is the cheapest auditable claim: the
+                # reviewer can reproduce it instead of trusting a comment.
+                $bad += "$k check file does not declare when it fails (add '# fails-when: <what makes this check red>')"
+                $checkOk = $false
+            }
+        } elseif ($c.Gate -ne 'skill') {
+            $bad += "$k points at a missing check file: $($c.Path)"
+            $checkOk = $false
+        }
+        if (-not $checkOk) { continue }
+        # The mount must really exist where it claims to. This is what turns
+        # "promoted" into "executed": a mount that nobody references is an
+        # orphan check that will never run.
+        switch ($c.Gate) {
+            'stage10' {
+                if (-not $stageGateText) {
+                    $bad += "$k mounts at stage10 but scripts\stage-gate.ps1 is missing"
+                } elseif ($stageGateText -notmatch [regex]::Escape($k)) {
+                    $bad += "$k mounts at stage10 but stage-gate.ps1 does not reference it (add a lessons-check step that runs $($c.Path))"
                 }
+            }
+            'redline' {
+                if (-not $redlineText) {
+                    $bad += "$k mounts at redline but scripts\red-line-rules.json is missing"
+                } elseif ($redlineText -notmatch [regex]::Escape($k)) {
+                    $bad += "$k mounts at redline but red-line-rules.json does not reference it (add a pattern tagged with the lesson id)"
+                }
+            }
+            'skill' {
+                # Guidance mounts are audited by naming a doc that mentions the id.
+                if ($c.Path -notmatch '\.(md)$') {
+                    if ($checkOk -and (Test-Path -LiteralPath (Join-Path $rootPath ($c.Path -replace '/', '\')) -PathType Leaf)) {
+                        # executable check mounted as guidance: acceptable, skip
+                    }
+                }
+            }
+            default {
+                $bad += "$k has an unknown mount '$($c.Gate)' (legal: stage10 / redline / skill)"
             }
         }
     }
@@ -975,9 +1046,9 @@ if ($LessonGate) {
     } else {
         foreach ($b in $bad) { Write-Host ("[FAIL] lesson gate: " + $b) -ForegroundColor Red }
         if ($bad.Count -gt 0) {
-            Write-Host 'A repeated lesson must become a check that can fail; see .harness/lessons-promoted.txt' -ForegroundColor Yellow
+            Write-Host 'A repeated lesson must become a check with a mount that runs it; see .harness/lessons-promoted.txt' -ForegroundColor Yellow
         } else {
-            Write-Host 'lesson gate: every repeated lesson has a registered check' -ForegroundColor Green
+            Write-Host 'lesson gate: every repeated lesson has a registered check and a live mount' -ForegroundColor Green
         }
     }
     if ($bad.Count -gt 0) { Complete-Harness 1 }

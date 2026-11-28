@@ -412,7 +412,9 @@ if ($LASTEXITCODE -eq 0) { Write-Host "LESSON GATE ACCEPTED A REPEATED LESSON WI
 Set-Content -LiteralPath "$proj\scripts\check-dup.ps1" -Value @('# lesson: dup-lesson', '# fails-when: a summary records the same lesson id twice and this suite must exit 1', 'exit 0') -Encoding ASCII
 Add-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value 'dup-lesson :: check=scripts/check-dup.ps1::duplicate lesson blocked' -Encoding UTF8
 Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj; LessonGate = $true } | Out-Null
-if ($LASTEXITCODE -ne 0) { Write-Host "LESSON GATE REJECTED A REGISTERED CHECK" -ForegroundColor Red; $script:fail++ }
+# A registered check without a mount is an orphan under the new rule: the
+# rejection is expected, so the old PASS assertion became a FAIL one.
+if ($LASTEXITCODE -eq 0) { Write-Host "LESSON GATE ACCEPTED A CHECK WITHOUT A MOUNT" -ForegroundColor Red; $script:fail++ }
 # A check that never mentions the id is an unrelated script, not evidence.
 $lp = Get-Content "$proj\.harness\lessons-promoted.txt" -Raw -Encoding UTF8
 $lpWrong = $lp -replace 'check=scripts/check-dup\.ps1', 'check=scripts/red-line-scan.ps1'
@@ -429,15 +431,53 @@ $lp = $lp -replace 'check=scripts/check-dup\.ps1', 'check=scripts/does-not-exist
 Set-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value $lp.TrimEnd() -Encoding UTF8
 Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj; LessonGate = $true } | Out-Null
 if ($LASTEXITCODE -eq 0) { Write-Host "LESSON GATE ACCEPTED A MISSING CHECK FILE" -ForegroundColor Red; $script:fail++ }
-# A doc or a directory proves nothing; only an executable check counts.
+# A doc or a directory proves nothing; only an executable check counts. Each
+# probe swaps the path from the current value and restores the exact original
+# line afterwards -- restoring via a stale replace needle left the fixture
+# pointing at the missing file and broke the mount step below.
 foreach ($bad in @('.harness/lessons.md', '.harness')) {
-    $lp = $lp -replace 'check=scripts/check-dup\.ps1', ('check=' + $bad)
-    Set-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value $lp.TrimEnd() -Encoding UTF8
+    $lpBad = $lp -replace 'check=scripts/does-not-exist\.ps1', ('check=' + $bad)
+    Set-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value $lpBad.TrimEnd() -Encoding UTF8
     Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj; LessonGate = $true } | Out-Null
     if ($LASTEXITCODE -eq 0) { Write-Host ("LESSON GATE ACCEPTED A NON-EXECUTABLE CHECK: " + $bad) -ForegroundColor Red; $script:fail++ }
-    $lp = $lp -replace ('check=' + [regex]::Escape($bad)), 'check=scripts/check-dup.ps1'
 }
+# Restore the real check path so the mount step starts from a valid promotion.
+$lp = $lp -replace 'check=scripts/does-not-exist\.ps1', 'check=scripts/check-dup.ps1'
 Set-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value $lp.TrimEnd() -Encoding UTF8
+
+Step 'lesson gate: a promotion must name a mount that runs the check'
+# The earlier "registered check" line had no mount; under the new rule that is
+# an orphan, so the earlier PASS expectation is replaced by a FAIL expectation.
+Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj; LessonGate = $true } | Out-Null
+if ($LASTEXITCODE -eq 0) { Write-Host "LESSON GATE ACCEPTED A PROMOTION WITHOUT A MOUNT" -ForegroundColor Red; $script:fail++ }
+# An unknown mount is a typo, not a wiring.
+$lp = $lp -replace 'duplicate lesson blocked', 'duplicate lesson blocked :: gate=nowhere'
+Set-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value $lp.TrimEnd() -Encoding UTF8
+Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj; LessonGate = $true } | Out-Null
+if ($LASTEXITCODE -eq 0) { Write-Host "LESSON GATE ACCEPTED AN UNKNOWN MOUNT" -ForegroundColor Red; $script:fail++ }
+# gate=stage10 requires the stage-gate script to reference the check file.
+$lp = $lp -replace ':: gate=nowhere', ':: gate=stage10'
+Set-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value $lp.TrimEnd() -Encoding UTF8
+Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj; LessonGate = $true } | Out-Null
+if ($LASTEXITCODE -eq 0) { Write-Host "LESSON GATE ACCEPTED AN UNWIRED stage10 MOUNT" -ForegroundColor Red; $script:fail++ }
+# Wire it for real: stage 10 lists the check file, the mount validates, and the
+# check itself runs (and passes) inside lessons-asserted.
+$sgPath = "$proj\scripts\stage-gate.ps1"
+$sg = Get-Content -LiteralPath $sgPath -Raw -Encoding UTF8
+$sg = $sg -replace [regex]::Escape("'distill-recorded' {"), ("'distill-recorded' {`r`n            # lesson: dup-lesson wired check file: scripts/check-dup.ps1")
+[System.IO.File]::WriteAllText($sgPath, $sg, (New-Object System.Text.UTF8Encoding($false)))
+Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj; LessonGate = $true } | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Host "LESSON GATE REJECTED A WIRED stage10 MOUNT" -ForegroundColor Red; $script:fail++ }
+# The runtime side: a stage10-mounted check that exits 1 must block stage 10.
+Set-Content -LiteralPath "$proj\scripts\check-dup.ps1" -Value @('# lesson: dup-lesson', '# fails-when: always red in this scenario', 'exit 1') -Encoding ASCII
+$out10 = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '10'; Feature = 'demo' } | Out-String
+if ($LASTEXITCODE -ne 1) { Write-Host "STAGE 10 IGNORED A FAILING stage10-MOUNTED LESSON CHECK" -ForegroundColor Red; $script:fail++ }
+elseif ($out10 -notmatch 'lesson check failed') { Write-Host "STAGE 10 FAILED WITHOUT NAMING THE LESSON CHECK" -ForegroundColor Red; $script:fail++ }
+else { Write-Host 'ok: stage 10 runs stage10-mounted lesson checks' }
+# Restore the passing check so later steps stay green.
+Set-Content -LiteralPath "$proj\scripts\check-dup.ps1" -Value @('# lesson: dup-lesson', '# fails-when: a summary records the same lesson id twice and this suite must exit 1', 'exit 0') -Encoding ASCII
+$sg = $sg -replace [regex]::Escape("`r`n            # lesson: dup-lesson wired check file: scripts/check-dup.ps1"), ''
+[System.IO.File]::WriteAllText($sgPath, $sg, (New-Object System.Text.UTF8Encoding($false)))
 
 Step 'sql_review: a pass verdict cannot hide unverified layers'
 $sumPath = "$proj\.harness\changes\demo\summary.md"
