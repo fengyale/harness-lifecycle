@@ -14,8 +14,12 @@
   LESSON IDS
     lesson_id makes "persist on the second occurrence" machine-checkable. Each
     correction may carry its own id; all ids in a summary are collected (deduped
-    per task). When the same id appears in >= 2 tasks the verdict says to promote
-    it into a rule, a gate or a skill. No semantics needed.
+    per task). When the same id appears in >= 2 tasks the verdict names it as a
+    promotion CANDIDATE: the default destination is a rule or a skill; a gate
+    (pre-commit / stage-gate) is the last resort and requires all three
+    admission criteria -- machine-checkable, high-cost violation, low false
+    positives. Promotion itself is registered in lessons-promoted.txt with a
+    gate= mount. No semantics needed for the counting itself.
 
   COMPARE
     -Compare splits the history into the current -Days window and the window
@@ -1333,7 +1337,7 @@ if ($tasks.Count -eq 0) {
     }
     foreach ($k in ($lessonCounts.Keys | Sort-Object)) {
         if ($lessonCounts[$k] -ge 2 -and $promoted -notcontains $k) {
-            $verdict += "lesson repeated $($lessonCounts[$k])x: $k (promote it into a rule, a gate or a skill)"
+            $verdict += "lesson repeated $($lessonCounts[$k])x: $k (promote it: default to a rule or a skill; a gate needs all three criteria -- machine-checkable, high-cost, low false positives)"
         }
     }
     # The two-week review also has to say which skills have drifted from the code.

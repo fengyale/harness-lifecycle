@@ -769,7 +769,7 @@
           <div class="loop-step"><strong>summary.md</strong>单次任务：验收 / 影响 / 任务 / 评审 / 交付</div>
           <div class="loop-step"><strong>lessons / reviews</strong>同一教训或指纹 ≥2 次标 <code>promote</code></div>
           <div class="loop-step"><strong>patterns</strong>重复模式进 <code>.harness/patterns</code>，<code>promote-pattern.ps1</code> 检查</div>
-          <div class="loop-step"><strong>晋升</strong>规则 / 门禁 / 技能 / 模块卡；第二次出现才写</div>
+          <div class="loop-step"><strong>晋升</strong>规则 / 技能优先；过三条准入才升门禁（带 gate= 挂载点）；第二次出现才写</div>
         </div>
         <div class="callout callout--teal"><strong>无需重复说明，原因不在模型记忆，而在索引定位、模块卡记录，以及同一问题第二次出现后的规则化。</strong></div>
       </div>
@@ -889,7 +889,7 @@
           <div class="card"><div class="title"><span class="dot"></span>7 合并</div><div class="desc">编译 / 测试 / 门禁 / 绕过检测；L2/L3 必过。</div></div>
           <div class="card"><div class="title"><span class="dot"></span>8 部署</div><div class="desc">条件阶段；DDL 要求迁移与回滚成对。</div></div>
           <div class="card"><div class="title"><span class="dot"></span>9 验证</div><div class="desc">上线后验证；<code>delivery_status</code> 表达终态。</div></div>
-          <div class="card"><div class="title"><span class="dot"></span>10 沉淀</div><div class="desc">刷新 <code>lessons.md</code> / <code>reviews.md</code>；重复教训必须变成检查。</div></div>
+          <div class="card"><div class="title"><span class="dot"></span>10 沉淀</div><div class="desc">刷新 <code>lessons.md</code> / <code>reviews.md</code>；重复教训沉淀为检查并登记挂载点，<code>gate=stage10</code> 的在收尾真实执行。</div></div>
         </div>
 
         <h3>约束与门禁：六个真实例子</h3>
@@ -1034,7 +1034,7 @@
           <div class="loop-step"><strong>summary.md</strong>单次记录：评审表、lesson_id、delivery_status</div>
           <div class="loop-step"><strong>metrics.ps1</strong>解析窗口内所有 summary 与 gate.jsonl</div>
           <div class="loop-step"><strong>lessons.md / reviews.md</strong>按 id / 指纹聚合；≥2 次标 promote</div>
-          <div class="loop-step"><strong>晋升</strong>规则 / 门禁 / 技能；必须带能变红的检查</div>
+          <div class="loop-step"><strong>晋升</strong>规则 / 技能优先；过三条准入（可判定 / 高代价 / 低误报）才升门禁；登记 <code>lessons-promoted.txt</code> 必须带 <code>gate=</code> 挂载点</div>
         </div>
 
         <div class="grid-2" style="margin-top:10px">
