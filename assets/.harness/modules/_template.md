@@ -2,6 +2,7 @@
 
 > 按需加载：定位到本模块后再读。**只写本模块特有的事实与坑**，通用规范见 `.harness/rules/`。
 > 最近更新：YYYY-MM-DD
+> - verified: YYYY-MM-DD（重读代码确认全卡仍成立后更新；metrics 会拿它与 touched_modules 交叉提醒）
 
 ## 职责
 

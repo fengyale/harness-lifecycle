@@ -432,6 +432,18 @@ function Get-SummaryTasks {
                 }
             }
         }
+        # touched_modules drives the module-card freshness signal: a card whose
+        # module was touched by newer tasks than the card's own update is stale.
+        $modules = @()
+        if ($text -match '(?m)^[ \t]*(?:[-*][ \t]+)?(?:[^\r\n:\uFF1A]*?[:\uFF1A][ \t]*`?`?)?`?`?touched_modules:\s*([^\r\n]+)') {
+            foreach ($part in $matches[1].Split(',')) {
+                $m = [regex]::Match($part, '^\s*`?\s*([A-Za-z0-9][A-Za-z0-9_.\-]*)')
+                if ($m.Success) {
+                    $name = $m.Groups[1].Value
+                    if ($name -and $name.ToLower() -ne 'none' -and $name -ne '-' -and ($modules -notcontains $name)) { $modules += $name }
+                }
+            }
+        }
         # one lesson_id per correction: collect ALL of them, dedupe within the task
         # (the same lesson twice in one task is still one task, not two occurrences)
         # The optional "-- note" is the one-line summary used by lessons.md.
@@ -450,6 +462,7 @@ function Get-SummaryTasks {
             Corrections = $corr
             ImplCorrections = $impl
             Skills = $skills
+            Modules = $modules
             Lessons = $lessons
             LessonNotes = $lessonNotes
             ReviewRows = @(Get-ReviewRows $text)
@@ -556,6 +569,20 @@ function Get-SmallTasks {
             }
         }
 
+        # Column 8 is the touched modules; same normalization as the summary path
+        # so the card-freshness signal sees one consistent module vocabulary.
+        $modules = @()
+        $rawMods = $cols[7].Trim().Trim('`')
+        if ($rawMods -and $rawMods.ToLower() -ne 'none' -and $rawMods -ne '-') {
+            foreach ($part in $rawMods.Split(',')) {
+                $m = [regex]::Match($part, '^\s*`?\s*([A-Za-z0-9][A-Za-z0-9_.\-]*)')
+                if ($m.Success) {
+                    $name = $m.Groups[1].Value
+                    if ($name -and $name.ToLower() -ne 'none' -and $name -ne '-' -and ($modules -notcontains $name)) { $modules += $name }
+                }
+            }
+        }
+
         $out += [pscustomobject]@{
             Feature = $feature
             Date = $taskDate
@@ -563,6 +590,7 @@ function Get-SmallTasks {
             Corrections = $corr
             ImplCorrections = $impl
             Skills = $skills
+            Modules = $modules
             Lessons = $lessons
             LessonNotes = $lessonNotes
             Flow = 'L1'
@@ -1415,6 +1443,47 @@ if ($tasks.Count -eq 0) {
                 }
             }
         } catch { }
+    }
+
+    # ---- module-card freshness: touched_modules x card mtime ---------------
+    # The card is what a later task reads BEFORE touching the module; a card that
+    # was last written before the window's first touch of that module may teach a
+    # shape that no longer exists. Touching does not prove staleness (a touch may
+    # not change the facts a card records), so this stays a WARN with a concrete
+    # fix, never a FAIL.
+    $modulesRoot = Join-Path $rootPath '.harness\modules'
+    if ((Test-Path -LiteralPath $modulesRoot) -and ($tasks.Count -gt 0)) {
+        # earliest touch per module inside the observation window
+        $moduleFirstTouch = @{}
+        foreach ($t in $tasks) {
+            foreach ($m in @($t.Modules)) {
+                if (-not $moduleFirstTouch.ContainsKey($m) -or $t.Date -lt $moduleFirstTouch[$m]) {
+                    $moduleFirstTouch[$m] = $t.Date
+                }
+            }
+        }
+        $staleCards = @()
+        foreach ($card in @(Get-ChildItem -LiteralPath $modulesRoot -Filter '*.md' -File -Force -ErrorAction SilentlyContinue)) {
+            if ($card.Name -eq 'README.md') { continue }
+            $mod = [System.IO.Path]::GetFileNameWithoutExtension($card.Name)
+            if (-not $moduleFirstTouch.ContainsKey($mod)) { continue }
+            $cardUpdated = $card.LastWriteTime.Date
+            if ($cardUpdated -lt $moduleFirstTouch[$mod]) {
+                $staleCards += ("$mod (card updated $($cardUpdated.ToString('yyyy-MM-dd')), module touched $($moduleFirstTouch[$mod].ToString('yyyy-MM-dd')))")
+            }
+        }
+        if ($staleCards.Count -gt 0) {
+            $verdict += "module card(s) written before their module was touched: $($staleCards -join '; ') -- re-read the module code, update the card, or confirm it still holds"
+        }
+    }
+
+    # ---- drift-detector nudge: big-change window without a verification run -
+    # consistency-verifier is guidance-only; nobody remembers to delegate it, and
+    # a card/wiki that drifted silently teaches the wrong shape for months. The
+    # window's source commit count is a machine-computable trigger for the nudge;
+    # whether to actually run it stays with the review (it may not be installed).
+    if ($stats.Commits -ge 20) {
+        $verdict += "busy window ($($stats.Commits) commits): consider one consistency-verifier run (wiki / module cards vs code drift)"
     }
 }
 # Bad small rows are reported even when the window has no valid task; otherwise

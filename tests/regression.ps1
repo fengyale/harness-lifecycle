@@ -471,6 +471,36 @@ if ($outP0 -notmatch 'P0 finding\(s\) still unresolved: demo-still-open') {
 } else { Write-Host 'ok: stage 10 blocks on an unresolved P0' }
 Remove-Item -LiteralPath $openDir -Recurse -Force
 
+Step 'module-card freshness: touched before card update is named by the verdict'
+# The fixture's filled summary declares touched_modules: demo, dated today.
+# A card older than that touch must be flagged; touching the card after the
+# touch date must clear the flag.
+New-Item -ItemType Directory -Force -Path "$proj\.harness\modules" | Out-Null
+$staleCard = "$proj\.harness\modules\demo.md"
+Set-Content -LiteralPath $staleCard -Value @('# demo module', '# stub body', '- verified: 2026-01-01') -Encoding UTF8
+# A freshly written card has today's mtime, which is NOT older than the touch.
+# The stale case is defined by mtime, so set it explicitly to a past date.
+(Get-Item -LiteralPath $staleCard).LastWriteTime = (Get-Date).AddDays(-90)
+$staleOut = Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj } | Out-String
+if ($staleOut -notmatch 'module card\(s\) written before their module was touched') {
+    Write-Host 'A STALE MODULE CARD WAS NOT FLAGGED' -ForegroundColor Red; $script:fail++
+} else { Write-Host 'ok: a card older than the window touch is flagged' }
+# A card touched AFTER the summary date is fresh: no verdict line.
+(Get-Item -LiteralPath $staleCard).LastWriteTime = (Get-Date).AddMinutes(5)
+$freshOut = Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj } | Out-String
+if ($freshOut -match 'module card\(s\) written before their module was touched') {
+    Write-Host 'A FRESH CARD WAS STILL FLAGGED' -ForegroundColor Red; $script:fail++
+} else { Write-Host 'ok: a card updated after the touch clears the flag' }
+# An untouched module with a stale card is NOT flagged: touching is the signal,
+# mtime alone says nothing about whether the facts still hold.
+Set-Content -LiteralPath "$proj\.harness\modules\other.md" -Value '# other module' -Encoding UTF8
+(Get-Item -LiteralPath "$proj\.harness\modules\other.md").LastWriteTime = (Get-Date).AddDays(-90)
+$untouchedOut = Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj } | Out-String
+if ($untouchedOut -match 'module card\(s\) written before their module was touched') {
+    Write-Host 'AN UNTOUCHED CARD WAS FLAGGED (touch is the trigger, not age)' -ForegroundColor Red; $script:fail++
+} else { Write-Host 'ok: an untouched stale card is not flagged' }
+Remove-Item -LiteralPath "$proj\.harness\modules" -Recurse -Force
+
 Step 'lesson gate: a repeated lesson must become a check'
 Add-Content -LiteralPath "$proj\.harness\changes\_small.md" -Value @(
     ('| {0} | dup-a | L1 | none | 1 | 0 | dup-lesson -- first | demo | a |' -f $smallDate),
