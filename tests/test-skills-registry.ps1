@@ -13,6 +13,9 @@
     - metrics reports it as "not registered", not as "never loaded"
     - listing it in the index and creating an entry turns the check green
     - removing only the entry reports "no platform entry", not "not listed"
+    - an empty entry dir FAILs with a rebuild hint, and setup-links rebuilds it
+      instead of refusing (1.34.1 real-project deadlock); a non-empty foreign
+      dir is still refused
     - .harness/skills/INDEX.md (index-only platforms) satisfies the entry side
     - a missing skills/README.md is one failure, not one per skill
 
@@ -115,6 +118,39 @@ Remove-Item -LiteralPath "$proj\.trae\skills\extra-helper" -Recurse -Force
 $out = RunVerify
 Check 'missing entry is reported' ($out -match '99-extra-helper.*no platform entry')
 Check 'indexed name is not reported as unlisted' (-not ($out -match '99-extra-helper: not listed'))
+
+Step 'empty entry dir: verify FAILs, setup-links rebuilds it'
+# A platform tool (or a stale junction cleanup) can leave a bare, empty directory
+# under .trae/skills. verify-harness must FAIL it with an actionable message, and
+# setup-links must rebuild the entry instead of refusing to overwrite -- otherwise
+# the FAIL points at a fix that can never run (1.34.1 real-project deadlock).
+New-Item -ItemType Directory -Force -Path "$proj\.trae\skills\99-extra-helper" | Out-Null
+$out = RunVerify
+Check 'empty entry dir is a links FAIL' ($out -match 'FAIL\]\s+links')
+Check 'FAIL names the empty entry' ($out -match '99-extra-helper: empty entry dir')
+Check 'FAIL tells the AI to run setup-links' ($out -match 'setup-links\.ps1 to rebuild')
+# setup-links.ps1 has no -NoExit (it is not wired into the harness runtime), so
+# it runs via -File; the exit code still lands in $LASTEXITCODE.
+$s = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$proj\scripts\setup-links.ps1" -Root $proj 2>&1 | Out-String)
+$code = $LASTEXITCODE
+Check 'setup-links rebuilds the empty dir (exit 0)' ($code -eq 0)
+Check 'setup-links reports the rebuild' ($s -match 'rebuilt: 99-extra-helper')
+Check 'junction resolves to SKILL.md' (Test-Path -LiteralPath "$proj\.trae\skills\99-extra-helper\SKILL.md")
+$out = RunVerify
+Check 'verify links PASS after rebuild' ($out -match 'PASS\]\s+links')
+
+Step 'non-empty foreign dir is still refused'
+# The safety guard must keep protecting a real directory that this script did not
+# create: only the EMPTY case is auto-rebuilt.
+$foreign = "$proj\.trae\skills\99-extra-helper"
+Remove-Item -LiteralPath $foreign -Recurse -Force
+New-Item -ItemType Directory -Force -Path $foreign | Out-Null
+Set-Content -LiteralPath (Join-Path $foreign 'user-file.txt') -Value 'keep me' -Encoding ASCII
+$s = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$proj\scripts\setup-links.ps1" -Root $proj 2>&1 | Out-String)
+Check 'non-empty foreign dir is refused' ($s -match 'refusing to overwrite')
+Check 'user file survived' (Test-Path -LiteralPath (Join-Path $foreign 'user-file.txt'))
+Remove-Item -LiteralPath $foreign -Recurse -Force
+New-Entry 'extra-helper' $extraDir
 
 Step 'index-only platform satisfies the entry side'
 Set-Content -LiteralPath "$proj\.harness\skills\INDEX.md" -Value '# index mode' -Encoding UTF8

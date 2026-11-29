@@ -132,7 +132,9 @@ function Copy-Skill {
         else { Remove-Item -LiteralPath $Path -Recurse -Force }
     }
     New-Item -ItemType Directory -Path $Path -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $Source '*') -Destination $Path -Recurse -Force
+    # -LiteralPath does NOT expand the * wildcard, so the copy silently moved
+    # nothing; -Path expands it while still tolerating the single literal source.
+    Copy-Item -Path (Join-Path $Source '*') -Destination $Path -Recurse -Force
     # marker: a real directory carrying this file is OUR copy, safe to refresh
     Set-Content -LiteralPath (Join-Path $Path '.harness-copy') -Value $Source -Encoding UTF8 -NoNewline
 }
@@ -163,9 +165,17 @@ foreach ($s in $skills) {
         if ($isLink -and (Test-Path -LiteralPath (Join-Path $link 'SKILL.md'))) { continue }
         $isOurCopy = (Test-Path -LiteralPath (Join-Path $link '.harness-copy'))
         if (-not $isLink -and -not $isOurCopy) {
-            Write-Host "skip $($s.Name): $link is a real directory that this script did not create (refusing to overwrite)" -ForegroundColor Yellow
-            $skipped++
-            continue
+            # an EMPTY directory carries nothing to overwrite (platform tools create
+            # bare dirs on first run); rebuilding it is safe and fixes the
+            # "no SKILL.md behind it" FAIL from verify-harness without a deadlock
+            $isEmpty = @(Get-ChildItem -LiteralPath $link -Force -Recurse).Count -eq 0
+            if (-not $isEmpty) {
+                Write-Host "skip $($s.Name): $link is a real directory that this script did not create (refusing to overwrite)" -ForegroundColor Yellow
+                $skipped++
+                continue
+            }
+            # clear the bare dir first: New-Link (mklink /J) fails while it exists
+            Remove-Item -LiteralPath $link -Recurse -Force
         }
         if ($PSCmdlet.ShouldProcess($link, 'rebuild entry')) {
             if ($isLink) {

@@ -254,7 +254,14 @@ if ($foundRoot) {
         $linkCount++
         $targetSkill = Join-Path $entry.FullName 'SKILL.md'
         if (-not (Test-Path -LiteralPath $targetSkill)) {
-            Add-Result 'links' 'FAIL' "$($entry.Name): no SKILL.md behind it (broken or empty entry)"
+            $itemLink = [bool]($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+            $entryEmpty = @(Get-ChildItem -LiteralPath $entry.FullName -Force -Recurse).Count -eq 0
+            if ($entryEmpty -and -not $itemLink) {
+                # bare dir (platform tool or stale junction): setup-links can rebuild it
+                Add-Result 'links' 'FAIL' "$($entry.Name): empty entry dir; run scripts\setup-links.ps1 to rebuild (safe: dir is empty)"
+            } else {
+                Add-Result 'links' 'FAIL' "$($entry.Name): no SKILL.md behind it (broken entry; fix or remove it, then re-run setup-links.ps1)"
+            }
             $linkBad++
         }
     }
@@ -597,7 +604,15 @@ if (-not $gitDir) {
         $ErrorActionPreference = $savedEap
     }
     if ($untrackedCore.Count -gt 0) {
-        Add-Result 'tracked' 'WARN' ('harness core files are not tracked; cross-repo records/history will not be shared. Remove the ignore or track them. Untracked: ' + ($untrackedCore -join ', '))
+        # WARN, not FAIL: a local-only harness is legal. But the failure it
+        # predicts is expensive (records, lessons and gate history lost with one
+        # machine), so the message carries the exact commands instead of an
+        # abstract "track them". An external delete already wiped records twice
+        # in one real project.
+        $trackMsg = 'harness core files are not tracked; one delete or a new machine loses the records, lessons and gate history. '
+        $trackMsg += 'Fix: drop the ignore rule that covers them (e.g. /scripts/ or .harness/), then run: git add AGENTS.md scripts .harness. Untracked: '
+        $trackMsg += ($untrackedCore -join ', ')
+        Add-Result 'tracked' 'WARN' $trackMsg
     } else {
         Add-Result 'tracked' 'PASS' 'harness core files are tracked'
     }
@@ -899,6 +914,21 @@ if ($agentsSections.Count -gt 0 -and (Test-Path -LiteralPath $agentsPath)) {
     if ($tsRows.Count -lt 3) {
         Add-Result 'agents' 'WARN' "tech stack table has only $($tsRows.Count) row(s)"
     }
+
+    # A concrete feature name written into the resident layer outlives the task
+    # that produced it: "every task must update
+    # .harness/changes/addition-charge-doctor-remind/summary.md" was a real line
+    # that had to be read, disbelieved and manually corrected in every later
+    # task. Placeholders and the index rows are fine; a named record dir is not.
+    $namedRecords = @()
+    foreach ($m in [regex]::Matches($agentsText, '\.harness[\\/]changes[\\/]([A-Za-z0-9][A-Za-z0-9_.\-]*)[\\/]summary\.md')) {
+        $nm = $m.Groups[1].Value
+        if ($nm -eq '_template') { continue }
+        if ($namedRecords -notcontains $m.Value) { $namedRecords += $m.Value }
+    }
+    if ($namedRecords.Count -gt 0) {
+        Add-Result 'agents' 'WARN' ('AGENTS.md names a concrete task record: ' + ($namedRecords -join ', ') + ' -- the resident layer must not point at one feature; use the <feature> placeholder')
+    }
 }
 
 # Installed platform subagents. Earlier templates carried <...> project paths
@@ -933,10 +963,21 @@ if ($agentPlaceholderFiles.Count -gt 0) {
 $changesRoot = Join-Path $rootPath '.harness\changes'
 if (Test-Path -LiteralPath $changesRoot) {
     $sumCount = 0
-    Get-ChildItem -LiteralPath $changesRoot -Directory -Force | Where-Object { $_.Name -ne '_template' } | ForEach-Object {
+    # Upgrade records are harness maintenance, not tasks: keep them out of the
+    # task count (metrics.ps1 does the same) and point at the right directory.
+    $upgradeRecords = @()
+    Get-ChildItem -LiteralPath $changesRoot -Directory -Force | Where-Object {
+        $_.Name -ne '_template' -and $_.Name -notmatch '^harness-upgrade-'
+    } | ForEach-Object {
         $sf = Join-Path $_.FullName 'summary.md'
         if (-not (Test-Path -LiteralPath $sf)) { return }
         $sumCount++
+    }
+    $upgradeRecords = @(Get-ChildItem -LiteralPath $changesRoot -Directory -Force |
+                        Where-Object { $_.Name -match '^harness-upgrade-' } |
+                        ForEach-Object { $_.Name })
+    if ($upgradeRecords.Count -gt 0) {
+        Add-Result 'metrics' 'WARN' ("$($upgradeRecords.Count) upgrade record(s) sit under .harness/changes; move them to .harness/maintenance/ so task counts and A6 stay about real work: " + (($upgradeRecords | Select-Object -First 5) -join ', '))
     }
     # Field-level validity is judged once, by check-summary.ps1 in check 13; a
     # second regex here is exactly how the checks drifted apart before.
