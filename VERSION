@@ -1,7 +1,17 @@
-HARNESS-LIFECYCLE VERSION 1.35.0
+HARNESS-LIFECYCLE VERSION 1.35.1
 
 changelog
 ---------
+1.35.1  (模块卡保鲜与漂移检测触发)
+- 模块卡活性信号：metrics 解析 `touched_modules`（summary 与 `_small.md` 两路），
+  模块在本窗口被任务触及、而卡片最后更新早于最早触及时间 → verdict 点名重读。
+  触及不等于过期，只 WARN 不拦流程
+- 漂移检测触发：busy 窗口（>=20 commits）追加一次 consistency-verifier 委派提示——
+  引导层触发不再只靠人记得每月体检
+- 模块卡约定：README 与 `_template.md` 补 `- verified: YYYY-MM-DD`（与技能 stale 机制同构）；
+  复盘文档把「评审指纹复发」与 lesson 晋升并列，复用同一条沉淀路径，不建第二套台账
+- 文档：README / 说明页 / 资料页同步新机制
+
 1.35.0  (闭环补齐：开工门禁默认开、评审发现闭环、维护记录分家)
 - 开工门禁：`requireTaskStart` 默认改为 true（新装与升级都写 true）。旧版本统一写 false，
   升级时若说明文本仍是旧口径（提到 false / opt-in）则一并翻成 true，并替换说明；项目自己

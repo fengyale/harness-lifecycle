@@ -196,6 +196,10 @@ The command table in `AGENTS.md` may carry an optional module column: `| purpose
 
 A single-module project keeps one row per command; do not hide every module behind one fixed command — a multi-module change then only runs one of them.
 
+### Module cards stay fresh too
+
+Skills have the stale check (an anchor file newer than `- verified:` asks for a re-read); module cards use the same shape. Put `- verified: YYYY-MM-DD` in the card header, and `metrics.ps1` cross-references `touched_modules`: when the module was touched in the window but the card was last written before that first touch, the verdict names the card for a re-read. A touch does not prove staleness (an implementation change may not affect what the card records), so it is a WARN, never a blocker. A busy window (>=20 commits) also adds one nudge to run `consistency-verifier` (wiki / module cards vs code drift) — guidance-level triggers no longer depend on someone remembering the monthly checkup.
+
 ## Starting a task with one command
 
 Run this as the first command of any requirement:
