@@ -1599,10 +1599,17 @@ if (-not $Quiet) {
     }
     Write-Host ("review findings: P0={0} P1={1} P2={2}" -f $reviewTotals['P0'], $reviewTotals['P1'], $reviewTotals['P2'])
     if ($reviewRecurring.Count -gt 0) {
-        Write-Host "recurring review findings (>=2 tasks):"
+        Write-Host "recurring review findings (>=2 tasks) -- the pattern is not covered by a machine check yet:"
         foreach ($r in $reviewRecurring) {
             Write-Host ("  {0,-36} {1}  ({2})" -f $r.Fingerprint, $r.Tasks, $r.Status)
         }
+        # The finding and the lesson converge on the same artifacts (a rule, a
+        # skill, a gate, a module card). Recurrence is the only signal that a
+        # reviewer judgement was NOT a one-off, so point at the existing lesson
+        # path instead of building a second promotion ledger. Judging whether the
+        # finding is promotion-worthy is the review's job (false positives exist);
+        # only the unowned-P0 half is a gate.
+        Write-Host '  consider promoting the pattern: give it a lesson id (write before checking .harness/lessons.md), register it in .harness/lessons-promoted.txt with a check + mount -- same path as lessons, no second ledger'
     }
     Write-Host ("-" * 70)
     foreach ($v in $verdict) { Write-Host ("  - " + $v) }
