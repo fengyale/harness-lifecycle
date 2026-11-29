@@ -58,7 +58,7 @@ Output:
 [PASS] version    VERSION and releases.json both say <version>
 [PASS] structure  required files present, package-only files absent
 [PASS] markers    25 template skill(s) carry balanced package/project blocks; 2 harness:upgrade block(s) well formed
-[PASS] contract   79 rule/script/doc contract(s) hold
+[PASS] contract   90 rule/script/doc contract(s) hold
 [PASS] docs       README counts, reference numbers and page version match the files
 [PASS] smoke      install -> stage 4 -> unfilled summary rejected -> SQL missing/hollow/no-op probes -> uninstall, in a temp copy
 
@@ -180,6 +180,7 @@ AGENTS.md                    the only resident file (keep it thin, per-turn-only
   changes/<feature>/         L2/L3 summary.md, migration and rollback scripts
   lessons.md                 shared lesson index (check before writing lesson_id)
   lessons-promoted.txt       promoted lessons (one per line, each must carry check + fails-when)
+  maintenance/<name>/        harness self-maintenance records (upgrades, audits); not a task dir, excluded from A6
   metrics/                   gate.jsonl (local gate log)
 .trae/                       platform discovery entries: skill links, agents, hooks
 scripts/                     probe, scan, stage gate, field checks, metrics, skills index sync, uninstall
@@ -213,13 +214,13 @@ One command does four things: prints the `harness-plan` context pack (module car
 | `-SkipPlan` | skip the context pack, only create the record and run Stage 1 |
 | `-SkipPreflight` | skip the read-only pre-flight (git status / diff --stat / recent commits / requirement keywords hitting history) |
 
-`requireTaskStart` defaults to `false` on fresh installs and upgrades: L0 / docs-only / harness-only / merge commits are unaffected. Once a team adopts this entry point it sets the key to `true`, and only then does pre-commit check the marker — only for commits that land `.harness/changes/<feature>/summary.md` (the marker must exist, match the feature and be newer than the previous commit).
+`requireTaskStart` defaults to `true` on fresh installs and upgrades: L0 / docs-only / harness-only / merge commits are unaffected. pre-commit checks the marker only for commits that land `.harness/changes/<feature>/summary.md` (the marker must exist, match the feature and be newer than the previous commit). Turning it off is a deliberate choice that must be written down in the project — with it off, "code first, summary later" is unobservable again.
 
 ### Which command, when
 
 | When | Command | Note |
 | --- | --- | --- |
-| Start | `scripts\harness-start.ps1 -Feature <name> -Requirement "<raw request>"` | first command for L2/L3; the `requireTaskStart` pre-commit check is off by default — turn it on once adopted |
+| Start | `scripts\harness-start.ps1 -Feature <name> -Requirement "<raw request>"` | first command for L2/L3; pre-commit enforces the marker for summary commits |
 | Requirement / modules / gates | `scripts\harness-plan.ps1 -Requirement "..."` | runs inside `harness-start`; can also run alone, read-only |
 | After the change | `scripts\suggest-flow.ps1` | L0–L3 from the real diff, pre-fills `flow:` / `touched_modules:` |
 | Stage gate | `scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature <name>` | compile / test criteria really run the `AGENTS.md` commands |
@@ -327,7 +328,7 @@ The case is a 12-module Java system with 182 legacy violations and 2 test files.
 
 ## Difference from template packs
 
-A template pack assumes you know what you need and hands you a set of files. This gathers evidence first, then decides, and ships gates that block, field checks and metrics. A template pack does not check itself; this repository has its own pre-commit, 79 cross-file contracts and behavioural tests.
+A template pack assumes you know what you need and hands you a set of files. This gathers evidence first, then decides, and ships gates that block, field checks and metrics. A template pack does not check itself; this repository has its own pre-commit, 90 cross-file contracts and behavioural tests.
 
 ## Platforms and limits
 

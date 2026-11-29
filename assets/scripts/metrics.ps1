@@ -217,10 +217,17 @@ $smallBad = 0
 # harness-required.json and this script only compares strings.
 $script:reviewCfg = $null
 $cfgPath = Join-Path $PSScriptRoot 'harness-required.json'
+# Legacy records excluded from the A6 averages (see Get-SummaryTasks).
+$script:legacyBefore = $null
+$script:legacyCount = 0
 if (Test-Path -LiteralPath $cfgPath) {
     try {
         $cfgAll = (Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8) | ConvertFrom-Json
         if ($cfgAll.PSObject.Properties['reviewLedger']) { $script:reviewCfg = $cfgAll.reviewLedger }
+        if ($cfgAll.PSObject.Properties['summaryLegacy'] -and $cfgAll.summaryLegacy) {
+            $lb = [string]$cfgAll.summaryLegacy.before
+            if ($lb -match '^\d{4}-\d{2}-\d{2}$') { $script:legacyBefore = $lb }
+        }
     } catch { }
 }
 
@@ -366,7 +373,13 @@ function Get-SkillInfo {
 function Get-SummaryTasks {
     $out = @()
     if (-not (Test-Path -LiteralPath $changesRoot)) { return $out }
-    Get-ChildItem -LiteralPath $changesRoot -Directory -Force | Where-Object { $_.Name -ne '_template' } | ForEach-Object {
+    # Upgrade records used to be written into .harness/changes/harness-upgrade-*,
+    # where they diluted the task averages with corrections that belong to the
+    # harness itself. They are maintenance records, not tasks: count them aside
+    # and keep the A6 numbers about real work.
+    Get-ChildItem -LiteralPath $changesRoot -Directory -Force | Where-Object {
+        $_.Name -ne '_template' -and $_.Name -notmatch '^harness-upgrade-'
+    } | ForEach-Object {
         $summary = Join-Path $_.FullName 'summary.md'
         if (-not (Test-Path -LiteralPath $summary)) { return }
         $text = [System.IO.File]::ReadAllText($summary, [System.Text.Encoding]::UTF8)
@@ -380,6 +393,18 @@ function Get-SummaryTasks {
         }
         $dated = ($null -ne $taskDate)
         if (-not $dated) { $taskDate = (Get-Item -LiteralPath $summary).LastWriteTime.Date }
+
+        # Records that declare legacy: yes and predate summaryLegacy.before are
+        # exempt from the close-out fields, so they must not enter the averages
+        # either -- counting them would drag A6 down with fields that did not
+        # exist when they were written.
+        if ($text -match '(?m)^[ \t]*(?:[-*][ \t]+)?(?:[^\r\n:\uFF1A]*?[:\uFF1A][ \t]*`?`?)?`?`?(?<![A-Za-z0-9_\-])legacy:\s*(?i:yes|true)\b') {
+            $headDate = [regex]::Match($head, '(\d{4}-\d{2}-\d{2})')
+            if ($headDate.Success -and $script:legacyBefore -and $headDate.Groups[1].Value -lt $script:legacyBefore) {
+                $script:legacyCount++
+                return
+            }
+        }
 
         $corr = $null
         # Field lines use the same shape check-summary.ps1 validates: a bare field,
@@ -1130,6 +1155,8 @@ foreach ($t in $allTasks) {
                 First = $null
                 Last = $null
                 Open = $false
+                LastStatus = $r.Status
+                LastStatusDate = $null
                 Example = $r.Problem
                 ExampleDate = $null
             }
@@ -1140,6 +1167,13 @@ foreach ($t in $allTasks) {
         if ($r.Severity -eq 'P0') { $e.Severity = 'P0' }
         elseif ($r.Severity -eq 'P1' -and $e.Severity -ne 'P0') { $e.Severity = 'P1' }
         elseif ($r.Severity -eq 'P2' -and -not $e.Severity) { $e.Severity = 'P2' }
+        # The LATEST status decides whether a finding is still owed. A sticky OR
+        # cannot tell "fixed later" from "still open", and "recorded once, never
+        # revisited" is exactly the no-closure failure this index exists to stop.
+        if ($null -ne $t.Date -and ($null -eq $e.LastStatusDate -or $t.Date -ge $e.LastStatusDate)) {
+            $e.LastStatus = $r.Status
+            $e.LastStatusDate = $t.Date
+        }
         if ($null -ne $t.Date) {
             if ($null -eq $e.First -or $t.Date -lt $e.First) { $e.First = $t.Date }
             if ($null -eq $e.Last -or $t.Date -gt $e.Last) { $e.Last = $t.Date }
@@ -1155,6 +1189,7 @@ $reviewRows = @()
 foreach ($fp in $reviewMap.Keys) {
     $e = $reviewMap[$fp]
     $status = if ($e.Tasks -ge 2) { 'promote' } elseif ($e.Open) { 'open' } else { 'watch' }
+    $unresolved = if ($reviewStatuses -contains $e.LastStatus) { 'yes' } else { 'no' }
     $first = if ($null -ne $e.First) { $e.First.ToString('yyyy-MM-dd') } else { '-' }
     $last = if ($null -ne $e.Last) { $e.Last.ToString('yyyy-MM-dd') } else { '-' }
     $example = if ($e.Example) { $e.Example -replace '\|', '/' } else { '-' }
@@ -1165,10 +1200,13 @@ foreach ($fp in $reviewMap.Keys) {
         Tasks = $e.Tasks
         First = $first
         Last = $last
+        Unresolved = $unresolved
         Example = $example
     }
 }
 $reviewRows = @($reviewRows | Sort-Object @{Expression = { $_.Tasks }; Descending = $true }, @{Expression = { $_.Fingerprint }; Descending = $false })
+$reviewUnresolved = @($reviewRows | Where-Object { $_.Unresolved -eq 'yes' })
+$reviewUnresolvedSevere = @($reviewUnresolved | Where-Object { $_.Severity -eq 'P0' -or $_.Severity -eq 'P1' })
 
 # The index is tracked (.harness/reviews.md) so a team shares one fingerprint
 # vocabulary; writing it is best-effort and must never block the report.
@@ -1177,15 +1215,16 @@ $reviewLines = @(
     '# Review findings index (generated by metrics.ps1)',
     '',
     '> Reuse the fingerprint when the same finding appears again; status=promote means it appeared in >= 2 tasks.',
+    '> unresolved=yes means the latest recorded status is still open (unfixed / deferred): it is still owed by someone.',
     '',
-    '| fingerprint | severity | status | tasks | first | last | example |',
-    '| --- | --- | --- | --- | --- | --- | --- |'
+    '| fingerprint | severity | status | tasks | first | last | unresolved | example |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |'
 )
 if ($reviewRows.Count -eq 0) {
-    $reviewLines += '| - | - | - | 0 | - | - | no review findings recorded yet |'
+    $reviewLines += '| - | - | - | 0 | - | - | no | no review findings recorded yet |'
 }
 foreach ($row in $reviewRows) {
-    $reviewLines += ('| {0} | {1} | {2} | {3} | {4} | {5} | {6} |' -f $row.Fingerprint, $row.Severity, $row.Status, $row.Tasks, $row.First, $row.Last, $row.Example)
+    $reviewLines += ('| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} |' -f $row.Fingerprint, $row.Severity, $row.Status, $row.Tasks, $row.First, $row.Last, $row.Unresolved, $row.Example)
 }
 try {
     [System.IO.File]::WriteAllText($reviewsPath, (($reviewLines -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
@@ -1286,6 +1325,9 @@ if ($Days -gt 0) {
         $verdict += "$($undatedTasks.Count) task(s) had no date line (mtime used): $($undatedTasks -join ', ')"
     }
 }
+if ($script:legacyCount -gt 0) {
+    $verdict += "$($script:legacyCount) legacy record(s) excluded from the averages (legacy: yes, dated before $($script:legacyBefore))"
+}
 if ($tasks.Count -eq 0) {
     $verdict += 'no task summary yet: record at least one real task before judging A7'
 } else {
@@ -1319,6 +1361,13 @@ if ($tasks.Count -eq 0) {
     if ($overBudget.Count -gt 0) {
         $names = @($overBudget | ForEach-Object { $_.Feature }) -join ', '
         $verdict += "$($overBudget.Count) task(s) over the A6 budget (corrections > 2 or impl_corrections > 0): $names"
+        # One task with a very high count is almost never a gate problem: it is a
+        # task that was too big to get right in one pass. Say so, because "add a
+        # gate" is the wrong instinct for this signal.
+        $huge = @($overBudget | Where-Object { ($_.Corrections -ge 10) -or ($_.ImplCorrections -ge 10) })
+        foreach ($h in $huge) {
+            $verdict += "  $($h.Feature) needed $($h.ImplCorrections) impl-level correction(s) in one task: split it next time (a single task at that size hides which step failed)"
+        }
     }
     if ($skillRate -ne $null -and $skillRate -lt 50 -and $tasks.Count -ge 5) {
         $verdict += "skill load rate = $skillRate% (self-reported, < 50%): skills are probably not triggering"
@@ -1344,6 +1393,12 @@ if ($tasks.Count -eq 0) {
     foreach ($k in ($lessonCounts.Keys | Sort-Object)) {
         if ($lessonCounts[$k] -ge 2 -and $promoted -notcontains $k) {
             $verdict += "lesson repeated $($lessonCounts[$k])x: $k (promote it: default to a rule or a skill; a gate needs all three criteria -- machine-checkable, high-cost, low false positives)"
+        }
+        # A lesson with no one-line note is half a lesson: the next session sees an
+        # opaque id and has to open the old summary to know what it meant. Ask for
+        # the note where the id is already being written, not later.
+        if ($lessonCounts[$k] -ge 2 -and -not $lessonNotes[$k]) {
+            $verdict += "lesson $k has no '-- one-line summary'; add it in the summary's lesson_id line so the id keeps its meaning"
         }
     }
     # The two-week review also has to say which skills have drifted from the code.
@@ -1391,6 +1446,16 @@ if ($stats.AssocIgnored -gt 0) {
     $verdict += "$($stats.AssocIgnored) source commit(s) skipped attribution because .harness/changes is ignored: the gate is off by accident; remove the ignore rule or set recordsTracked=false"
 } elseif ($stats.AssocSkip -gt 0) {
     $verdict += "$($stats.AssocSkip) source commit(s) were not attributed (no pointer / record not committed yet); pass -Feature or add a Harness-Task trailer"
+}
+# Review findings used to be recorded once and never revisited: reviews.md could
+# show a P0 for weeks while nothing named it. The verdict carries the still-open
+# ones, otherwise "the loop is closed" stays an assumption nobody checks.
+if ($reviewUnresolvedSevere.Count -gt 0) {
+    $openSev = @($reviewUnresolvedSevere | ForEach-Object { $_.Fingerprint + '(' + $_.Severity + ')' }) -join ', '
+    $verdict += "$($reviewUnresolvedSevere.Count) review finding(s) still open at P0/P1: $openSev (fix it, or move it to a deferred status with a linked record)"
+}
+if ($reviewUnresolved.Count -gt $reviewUnresolvedSevere.Count) {
+    $verdict += "$($reviewUnresolved.Count - $reviewUnresolvedSevere.Count) further review finding(s) still open at P2"
 }
 
 if ($Json) {
@@ -1453,6 +1518,9 @@ if ($Json) {
         reviewTotals = $reviewTotals
         reviewRecurring = @($reviewRecurring | ForEach-Object {
             [pscustomobject]@{ fingerprint = $_.Fingerprint; severity = $_.Severity; status = $_.Status; tasks = $_.Tasks }
+        })
+        reviewOpen = @($reviewUnresolved | ForEach-Object {
+            [pscustomobject]@{ fingerprint = $_.Fingerprint; severity = $_.Severity; first = $_.First; last = $_.Last; example = $_.Example }
         })
         reviewIndex = $reviewsPath
         smallRecordErrors = $smallBad

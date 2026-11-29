@@ -398,6 +398,33 @@ function Get-ReviewList {
     return @($v | ForEach-Object { [string]$_ })
 }
 
+# Historical records predate fields the gate now demands (lesson_id / sql_review /
+# delivery_status). Left alone they keep verify-harness and metrics red forever,
+# and "just leave it red" is how a WARN becomes noise nobody reads. A record can
+# declare itself legacy, but only when its own date is EARLIER than the configured
+# cutoff: a new task cannot borrow the exemption, so it is not a bypass switch.
+$script:legacyBefore = $null
+if (Test-Path -LiteralPath $cfgPath) {
+    try {
+        $cfgAll = (Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8) | ConvertFrom-Json
+        if ($cfgAll.PSObject.Properties['summaryLegacy'] -and $cfgAll.summaryLegacy) {
+            $b = [string]$cfgAll.summaryLegacy.before
+            if ($b -match '^\d{4}-\d{2}-\d{2}$') { $script:legacyBefore = $b }
+        }
+    } catch { }
+}
+
+function Test-LegacyRecord {
+    if (-not $script:legacyBefore) { return $false }
+    $flag = Get-FieldRaw 'legacy'
+    if ($null -eq $flag -or $flag -notmatch '(?i)^(yes|true)$') { return $false }
+    $head = (($script:text -split "\r?\n") | Select-Object -First 15) -join "`n"
+    $dm = [regex]::Match($head, '(\d{4}-\d{2}-\d{2})')
+    if (-not $dm.Success) { return $false }
+    # String compare on ISO dates is chronological and needs no locale.
+    return ($dm.Groups[1].Value -lt $script:legacyBefore)
+}
+
 # Delivery status is the terminal state of the record: "delivered but not
 # committed", "committed but not deployed", "deployed", or "not applicable". The
 # allowed words are Chinese, so they live in harness-required.json. A status of
@@ -848,7 +875,12 @@ if (Test-Placeholder $modules) {
 }
 
 # ---------------------------------------------------------------- final only
-if ($Stage -eq 'final') {
+if ($Stage -eq 'final' -and (Test-LegacyRecord)) {
+    # A declared historical record: report the exemption instead of failing on
+    # fields that did not exist when it was written. The date window above keeps
+    # new tasks out of this branch.
+    if (-not $Quiet) { Write-Host ('[OK] legacy record (dated before ' + $script:legacyBefore + '): close-out fields skipped') }
+} elseif ($Stage -eq 'final') {
     # Counts are only known once the work is done. Asking for them at task start
     # forced a fake "corrections: 0" that was then edited later, so the number a
     # reviewer trusted was written before the review happened.

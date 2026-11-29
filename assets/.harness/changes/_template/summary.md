@@ -42,6 +42,7 @@
 > 两个阶段的字段由 `scripts/check-summary.ps1` 分档校验：**阶段 1 与 pre-commit 查档位 / 加载技能 / 触及模块 + 上面三节内容**；
 > **`corrections` / `impl_corrections` / `lesson_id` / `sql_review` / `delivery_status` / `linked_records` 由阶段 10 查**——它们只有做完才知道，提前写只能写假数。
 > **缺字段、留占位符、内容节只有表头 = 任务未完成。**
+> **历史记录豁免**：只有记录日期早于 `scripts/harness-required.json` 的 `summaryLegacy.before`、且本文写了 `legacy: yes` 时才跳过收尾字段校验；新任务即使写了也不生效。正确做法是补齐字段，不是打标记。
 >
 > `lesson_id` 是"第 2 次才落盘"的机器判据：**每条纠正写一行**（多条就写多行），
 > 同一条教训必须复用同一个 id，并在 `--` 后写一句话摘要；**写之前先看

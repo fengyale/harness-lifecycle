@@ -529,10 +529,14 @@ foreach ($s in $skillFiles) {
     }
     if ($staleList.Count -gt 0) {
         $shown = @($staleList | Select-Object -First 3)
-        $detail = "$($s.Name): $($staleList.Count) watched file(s) changed after verified $($verified.ToString('yyyy-MM-dd')): $($shown -join '; ')"
+        # Name the exact edit that clears the warning. "refresh the skill" left the
+        # reader guessing whether the date line, the anchors or the body had to
+        # change; only re-reading the code can decide, and the date is the receipt.
+        $fix = 're-read the cited code, then set "- verified: ' + (Get-Date -Format 'yyyy-MM-dd') + '" in ' + $s.Path
+        $detail = "$($s.Name): $($staleList.Count) watched file(s) changed after verified $($verified.ToString('yyyy-MM-dd')): $($shown -join '; ') -- $fix"
         $skillKey = ($s.Name -replace '^\d+-', '').ToLowerInvariant()
         if ($recentlyLoaded.ContainsKey($skillKey)) {
-            Add-Result 'stale' 'FAIL' ($detail + '; loaded in the last 14 days, so re-read the code and refresh the skill')
+            Add-Result 'stale' 'FAIL' ($detail + ' (loaded in the last 14 days, so the wrong shape is about to be taught)')
         } else {
             Add-Result 'stale' 'WARN' $detail
         }

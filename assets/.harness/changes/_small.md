@@ -7,4 +7,9 @@
 
 | 日期 | 特性 | 档位 | 加载技能 | 纠正 | 实现纠正 | 教训 | 触及模块 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <YYYY-MM-DD> | <特性名> | L1 | <request-analysis,coding-skill 或 none> | <N> | <N> | <lesson-id -- 一句话 或 -> | <module 或 none> | <一句话说明> |
+
+<!--
+  一行数据的形状（不要复制到表格里，直接按这个格式追加一行真实数据）：
+  2026-01-31 | 特性名 | L1 | request-analysis,coding-skill | 0 | 0 | lesson-id -- 一句话 | module | 一句话说明
+  首列必须是日期：metrics.ps1 按它分窗口，写坏会报 malformed。
+-->

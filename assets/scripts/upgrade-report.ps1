@@ -98,10 +98,11 @@ function Get-ReportItems {
         if ([bool]$cfg.requireTaskStart) {
             Add-Item 'requireTaskStart' 'ACTIVE' 'scripts/harness-required.json: requireTaskStart=true'
         } else {
-            # The switch ships false on purpose (adoption opt-in). Reporting it
-            # ACTIVE would make a clean upgrade look fully armed while the gate
-            # is still open.
-            Add-Item 'requireTaskStart' 'MANUAL' 'requireTaskStart=false (opt-in; set true after adoption)'
+            # true is now the default. A false here is a deliberate project
+            # choice, not an unfinished adoption, so report it as MANUAL with the
+            # remaining risk spelled out -- turning the gate off makes "code
+            # first, summary later" unobservable again.
+            Add-Item 'requireTaskStart' 'MANUAL' 'requireTaskStart=false: the task-start gate is off; code may land before its summary'
         }
     } else {
         Add-Item 'requireTaskStart' 'MISSING' 'scripts/harness-required.json: requireTaskStart key absent'

@@ -213,6 +213,30 @@ if ($LASTEXITCODE -ne 0) { Write-Host "INITIAL REJECTED A SUMMARY WITHOUT CLOSE-
 Invoke-Harness "$proj\scripts\check-summary.ps1" @{ Root = $proj; File = (Join-Path $countDir 'summary.md'); Stage = 'final' } | Out-Null
 if ($LASTEXITCODE -eq 0) { Write-Host "FINAL ACCEPTED A SUMMARY WITHOUT CLOSE-OUT COUNTS" -ForegroundColor Red; $script:fail++ }
 
+# Legacy exemption: a record can skip the close-out fields only when it declares
+# `legacy: yes` AND predates summaryLegacy.before. The date bound is what keeps
+# it from becoming a bypass switch for new work.
+$legacyCfg = Join-Path $proj 'scripts\harness-required.json'
+$legacyCfgBackup = [System.IO.File]::ReadAllText($legacyCfg, [System.Text.Encoding]::UTF8)
+$legacyText = "<!-- 2026-01-01 -->`n" + $noCounts + "`n- legacy: yes`n"
+$legacyDir = Join-Path $proj '.harness\changes\legacy-probe'
+New-Item -ItemType Directory -Force -Path $legacyDir | Out-Null
+Set-Content -LiteralPath (Join-Path $legacyDir 'summary.md') -Value $legacyText -Encoding UTF8
+# Cutoff off (empty) -> the declaration must not help.
+Invoke-Harness "$proj\scripts\check-summary.ps1" @{ Root = $proj; File = (Join-Path $legacyDir 'summary.md'); Stage = 'final' } | Out-Null
+if ($LASTEXITCODE -eq 0) { Write-Host 'LEGACY ACCEPTED A RECORD WITH THE CUTOFF DISABLED' -ForegroundColor Red; $script:fail++ }
+$legacyCfgNew = $legacyCfgBackup -replace '"before"\s*:\s*""', '"before": "2026-06-01"'
+[System.IO.File]::WriteAllText($legacyCfg, $legacyCfgNew, (New-Object System.Text.UTF8Encoding($false)))
+Invoke-Harness "$proj\scripts\check-summary.ps1" @{ Root = $proj; File = (Join-Path $legacyDir 'summary.md'); Stage = 'final' } | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Host 'LEGACY DID NOT EXEMPT A DATED OLD RECORD' -ForegroundColor Red; $script:fail++ }
+# A NEW record with the same flag stays subject to the full check.
+$legacyNew = ($legacyText -replace '2026-01-01', (Get-Date -Format 'yyyy-MM-dd'))
+Set-Content -LiteralPath (Join-Path $legacyDir 'summary.md') -Value $legacyNew -Encoding UTF8
+Invoke-Harness "$proj\scripts\check-summary.ps1" @{ Root = $proj; File = (Join-Path $legacyDir 'summary.md'); Stage = 'final' } | Out-Null
+if ($LASTEXITCODE -eq 0) { Write-Host 'LEGACY EXEMPTED A NEW RECORD (bypass switch)' -ForegroundColor Red; $script:fail++ }
+[System.IO.File]::WriteAllText($legacyCfg, $legacyCfgBackup, (New-Object System.Text.UTF8Encoding($false)))
+Remove-Item -LiteralPath $legacyDir -Recurse -Force
+
 # A read-only investigation (flow L1 + record_kind) has no change to describe:
 # the change-oriented sections may stay empty. Without the marker the same shape
 # must fail, otherwise every task could take this exit.
@@ -400,6 +424,52 @@ $rv = Get-Content "$proj\.harness\reviews.md" -Raw -Encoding UTF8
 if ($rv -notmatch 'demo-recurring') { Write-Host "REVIEWS INDEX MISSING THE FINGERPRINT" -ForegroundColor Red; $script:fail++ }
 if ($rv -notmatch '\|\s*P1\s*\|\s*promote\s*\|\s*2\s*\|') { Write-Host "REVIEWS INDEX DID NOT MARK THE FINDING AS PROMOTE x2" -ForegroundColor Red; $script:fail++ }
 Remove-Item -LiteralPath (Join-Path $proj '.harness\changes\review-agg-a'), (Join-Path $proj '.harness\changes\review-agg-b') -Recurse -Force
+
+Step 'a review finding stays unresolved until a newer record closes it'
+# "Recorded once, never revisited" was invisible: the index counted findings but
+# never said whether one was still owed. The status of the LATEST record decides.
+$openRow = '| P0 | 本次 | 未修 | demo-still-open | crash on empty page | demo.java:42 | 待修 |'
+$fixedRow = '| P0 | 本次 | 已修 | demo-still-open | crash on empty page | demo.java:42 | fixed in follow-up |'
+$openDir = Join-Path $proj '.harness\changes\review-open-a'
+$fixDir = Join-Path $proj '.harness\changes\review-open-b'
+New-Item -ItemType Directory -Force -Path $openDir | Out-Null
+New-Item -ItemType Directory -Force -Path $fixDir | Out-Null
+# The record date orders the two statuses, so pin it on the FIRST line: the
+# template's own date field sits below the long preamble, outside the head that
+# metrics.ps1 scans, which would fall back to mtime and make both records tie.
+$openText = ($tpl -replace '(?m)^\| - \| - \| 不适用 \|.*$', $openRow)
+$fixText = ($tpl -replace '(?m)^\| - \| - \| 不适用 \|.*$', $fixedRow)
+$openText = "<!-- 2026-01-01 -->`n" + $openText
+$fixText = "<!-- 2026-01-05 -->`n" + $fixText
+Set-Content -LiteralPath (Join-Path $openDir 'summary.md') -Value $openText -Encoding UTF8
+Set-Content -LiteralPath (Join-Path $fixDir 'summary.md') -Value $fixText -Encoding UTF8
+Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj } | Out-Null
+$rvOpen = Get-Content "$proj\.harness\reviews.md" -Raw -Encoding UTF8
+if ($rvOpen -notmatch [regex]::Escape('| demo-still-open |') -or $rvOpen -notmatch '\|\s*P0\s*\|\s*promote\s*\|\s*2\s*\|\s*2026-01-01\s*\|\s*2026-01-05\s*\|\s*no\s*\|') {
+    Write-Host "LATEST STATUS DID NOT CLOSE THE FINDING (expected unresolved=no): $rvOpen" -ForegroundColor Red; $script:fail++
+} else { Write-Host 'ok: a later 已修 closes the earlier open finding' }
+# Remove the closing record: the same P0 must turn unresolved again.
+Remove-Item -LiteralPath $fixDir -Recurse -Force
+Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj } | Out-Null
+$rvStill = Get-Content "$proj\.harness\reviews.md" -Raw -Encoding UTF8
+# Split on CRLF instead of anchoring a regex at $: in .NET multiline mode $ sits
+# before \n, which is after \r, so an anchored pattern never matches a CRLF row.
+$stillRow = @(($rvStill -split "`r?`n") | Where-Object { $_ -match '^\|\s*demo-still-open\s*\|' })[0]
+# Status is open (a single record that is still unfixed), and unresolved must be yes.
+if (-not $stillRow -or $stillRow -notmatch '\|\s*open\s*\|' -or $stillRow -notmatch '\|\s*yes\s*\|') {
+    Write-Host "AN OPEN P0 WAS NOT REPORTED AS open + unresolved=yes: $stillRow" -ForegroundColor Red; $script:fail++
+} else { Write-Host 'ok: an unfixed P0 stays unresolved=yes' }
+# The verdict must name it: a count alone is what people skip over.
+$rvVerdict = Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj } | Out-String
+if ($rvVerdict -notmatch 'demo-still-open') {
+    Write-Host 'THE VERDICT DID NOT NAME THE STILL-OPEN FINDING' -ForegroundColor Red; $script:fail++
+} else { Write-Host 'ok: the verdict names the still-open finding' }
+# Stage 10 reads the same index and blocks on an unresolved P0.
+$outP0 = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '10'; Feature = 'demo' } | Out-String
+if ($outP0 -notmatch 'P0 finding\(s\) still unresolved: demo-still-open') {
+    Write-Host 'STAGE 10 DID NOT BLOCK ON AN UNRESOLVED P0' -ForegroundColor Red; $script:fail++
+} else { Write-Host 'ok: stage 10 blocks on an unresolved P0' }
+Remove-Item -LiteralPath $openDir -Recurse -Force
 
 Step 'lesson gate: a repeated lesson must become a check'
 Add-Content -LiteralPath "$proj\.harness\changes\_small.md" -Value @(

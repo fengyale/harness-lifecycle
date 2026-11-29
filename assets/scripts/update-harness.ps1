@@ -310,12 +310,21 @@ function Get-RequiredDelta {
             -not ($dst.PSObject.Properties.Name -contains 'deliveryStatusStrict')) {
             $parts += 'add deliveryStatusStrict: false (upgrade keeps WARN; set true after the first delivery_status is filled)'
         }
-        # requireTaskStart is an adoption switch, not a copy: the pre-commit gate
-        # would block every commit of a project that never ran harness-start, so
-        # the upgrade adds false and the team turns it on after adopting it.
+        # requireTaskStart is a gate, not an optional feature: a project that
+        # never ran harness-start would otherwise keep "code first, summary
+        # later" unobservable. New keys are added as true; an existing false is
+        # flipped ONCE when the old note still describes the old default (the
+        # previous releases wrote false for everyone, so a bare false is not
+        # evidence of a deliberate choice). A project that really wants it off
+        # edits its note too, and then this branch leaves it alone.
         if (($src.PSObject.Properties.Name -contains 'requireTaskStart') -and
             -not ($dst.PSObject.Properties.Name -contains 'requireTaskStart')) {
-            $parts += 'add requireTaskStart: false (upgrade keeps WARN; set true after the team adopts harness-start)'
+            $parts += 'add requireTaskStart: true (task-start gate on; set false only with a stated reason)'
+        } elseif (($src.PSObject.Properties.Name -contains 'requireTaskStart') -and
+                  ($dst.PSObject.Properties.Name -contains 'requireTaskStart') -and
+                  ($dst.requireTaskStart -eq $false) -and
+                  (Test-OldTaskStartNote $dst)) {
+            $parts += 'requireTaskStart: false -> true (the old default note says false; the gate is on now, set it back with a stated reason if you really want it off)'
         }
         # Documentation keys are skipped by the unknown-key report, so the note
         # that explains a new switch has to be named here or it disappears.
@@ -364,6 +373,21 @@ function Get-RequiredDelta {
     } catch {
         return ('delta unavailable: ' + $_.Exception.Message)
     }
+}
+
+# A previous release shipped requireTaskStart=false and said so in the note that
+# travels with the key (both the Chinese and the English note spell the literal
+# "false"). An existing bare false is therefore the OLD default, not a decision;
+# a project that really wants it off writes its own note and no longer mentions
+# the old default. Matching only the ASCII word keeps this script ASCII.
+function Test-OldTaskStartNote {
+    param($Dst)
+    foreach ($p in @($Dst.PSObject.Properties)) {
+        if (-not $p.Name.StartsWith('_requireTaskStart')) { continue }
+        $v = [string]$p.Value
+        if ($v -match '(?i)false|opt-in') { return $true }
+    }
+    return $false
 }
 
 # Merge only known framework lines into AGENTS.md; every other project line is
@@ -762,17 +786,24 @@ function Merge-RequiredJson {
         -not ($cfg.PSObject.Properties.Name -contains 'deliveryStatusStrict')) {
         $cfg | Add-Member -NotePropertyName deliveryStatusStrict -NotePropertyValue $false
     }
-    # Same migration default for the task-start gate: an upgraded project has no
-    # harness-task-started marker, so true would block every commit immediately.
-    if (($src.PSObject.Properties.Name -contains 'requireTaskStart') -and
-        -not ($cfg.PSObject.Properties.Name -contains 'requireTaskStart')) {
-        $cfg | Add-Member -NotePropertyName requireTaskStart -NotePropertyValue $false
+    # Same migration for the task-start gate: it defaults to true, so the merge
+    # writes true as well. An existing false is flipped when its note still
+    # describes the old default -- otherwise every upgraded project would keep
+    # the gate off forever while believing it had adopted it.
+    if (($src.PSObject.Properties.Name -contains 'requireTaskStart')) {
+        if (-not ($cfg.PSObject.Properties.Name -contains 'requireTaskStart')) {
+            $cfg | Add-Member -NotePropertyName requireTaskStart -NotePropertyValue $true
+        } elseif (($cfg.requireTaskStart -eq $false) -and (Test-OldTaskStartNote $cfg)) {
+            $cfg.requireTaskStart = $true
+        }
     }
     # Copy the explanatory note for the new switch (name is matched by prefix so
-    # this script stays pure ASCII).
+    # this script stays pure ASCII). An outdated note is replaced: leaving the old
+    # "default false" sentence next to a true value would mislead the next reader.
     foreach ($p in @($src.PSObject.Properties)) {
         if (-not $p.Name.StartsWith('_requireTaskStart')) { continue }
-        if ($cfg.PSObject.Properties.Name -contains $p.Name) { continue }
+        if (($cfg.PSObject.Properties.Name -contains $p.Name) -and $cfg.PSObject.Properties[$p.Name].Value -eq $p.Value) { continue }
+        if ($cfg.PSObject.Properties.Name -contains $p.Name) { $cfg.PSObject.Properties.Remove($p.Name) }
         $cfg | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value
     }
     [System.IO.File]::WriteAllText($DstPath, (($cfg | ConvertTo-Json -Depth 10) + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
@@ -807,7 +838,7 @@ foreach ($src in Get-ChildItem -LiteralPath $srcScripts -File -Force) {
 }
 
 # ------------------------------------------------- project assets: add only
-foreach ($sub in @('rules', 'wiki', 'modules')) {
+foreach ($sub in @('rules', 'wiki', 'modules', 'maintenance')) {
     $srcDir = Join-Path $assets ('.harness\' + $sub)
     if (-not (Test-Path -LiteralPath $srcDir)) { continue }
     # -Name returns paths relative to $srcDir. Building the relative path with

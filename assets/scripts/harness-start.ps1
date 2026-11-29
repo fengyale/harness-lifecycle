@@ -573,6 +573,14 @@ function Invoke-Start {
     )
     [System.IO.File]::WriteAllText($marker, (($lines -join "`n") + "`n"), $Utf8NoBom)
 
+    # The same feature becomes the attribution pointer. check-summary used to be
+    # the only writer, so a task that never re-ran it left every source commit
+    # unattributed (metrics reported "12 source commit(s) were not attributed").
+    # harness-start already passed stage 1, so the pointer is as trustworthy here
+    # as it is there; the hook and audit-order read this file first.
+    $ptr = Join-Path $gitDir 'harness-current-task'
+    [System.IO.File]::WriteAllText($ptr, ($FeatureName + "`n"), $Utf8NoBom)
+
     Write-Host ''
     Write-Host ('[OK] task start recorded: ' + $marker) -ForegroundColor Green
     Write-Host ('     feature=' + $FeatureName + ' flow=' + $flowForMarker)
@@ -761,6 +769,13 @@ function Invoke-StartSelfTest {
         Assert-Case 'marker records the feature' ($mText -match '(?m)^feature=demo$')
         Assert-Case 'marker records the flow' ($mText -match '(?m)^flow=L2$')
         Assert-Case 'marker records a timestamp' ($mText -match '(?m)^at=\d{4}-\d{2}-\d{2}T')
+        # The attribution pointer is written by the same successful start. Without
+        # it, a task that never re-runs check-summary leaves every source commit
+        # unattributed (metrics reported 12 such commits in a real project).
+        $ptrFile = Join-Path $tmp '.git\harness-current-task'
+        $ptrText = ''
+        if (Test-Path -LiteralPath $ptrFile) { $ptrText = ([System.IO.File]::ReadAllText($ptrFile, [System.Text.Encoding]::UTF8)).Trim() }
+        Assert-Case 'start writes the attribution pointer' ($ptrText -eq 'demo')
 
         # --- an existing record is never overwritten; the marker follows the record
         [System.IO.File]::AppendAllText($sp, "- keep-me`n", $Utf8NoBom)

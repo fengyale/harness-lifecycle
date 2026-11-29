@@ -511,9 +511,10 @@ Check 'dry-run reports the strict migration default' ($dry -match 'add grounding
 Check 'dry-run reports the review ledger migration default' ($dry -match 'add reviewLedgerStrict: false')
 Check 'dry-run reports the delivery config' ($dry -match 'add deliveryStatus')
 Check 'dry-run reports the delivery strict default' ($dry -match 'add deliveryStatusStrict: false')
-# The task-start gate is an adoption switch: the upgrade must offer it as false
-# so an existing project's commits are not blocked before it runs harness-start.
-Check 'dry-run reports the task-start migration default' ($dry -match 'add requireTaskStart: false')
+# The task-start gate ships on: the upgrade must write true too, otherwise an
+# existing project can never obtain the new gate. Turning it off stays a
+# deliberate project choice.
+Check 'dry-run reports the task-start default as on' ($dry -match 'add requireTaskStart: true')
 Check 'dry-run reports the task-start config note' ($dry -match 'add _requireTaskStart')
 Check 'dry-run names keys outside the merge whitelist' (($dry -match 'by hand \(not in the merge whitelist\)') -and ($dry -match 'futureBlock'))
 Check 'a merged key is not reported as manual' ($dry -notmatch 'merge whitelist[^;]*sqlGate')
@@ -596,11 +597,13 @@ Check 'required JSON merged: reviewLedger added' ($mergedConfig.PSObject.Propert
 Check 'required JSON merged: reviewLedgerStrict is false on upgrade' ($mergedConfig.PSObject.Properties.Name -contains 'reviewLedgerStrict' -and $mergedConfig.reviewLedgerStrict -eq $false)
 Check 'required JSON merged: deliveryStatus added' ($mergedConfig.PSObject.Properties.Name -contains 'deliveryStatus')
 Check 'required JSON merged: deliveryStatusStrict is false on upgrade' ($mergedConfig.PSObject.Properties.Name -contains 'deliveryStatusStrict' -and $mergedConfig.deliveryStatusStrict -eq $false)
-# The task-start gate is merged as false: it is off by default on a fresh install
-# too, and the team turns it on after adopting the entry point.
-Check 'required JSON merged: requireTaskStart is false on upgrade' ($mergedConfig.PSObject.Properties.Name -contains 'requireTaskStart' -and $mergedConfig.requireTaskStart -eq $false)
+# The task-start gate is merged as true: the same default as a fresh install, so
+# an upgraded project actually gets the gate instead of a key it must flip. The
+# legacy fixtures carry the older "default false" note, which is exactly the
+# signal the merge uses to tell an old default apart from a deliberate opt-out.
+Check 'required JSON merged: requireTaskStart is true on upgrade' ($mergedConfig.PSObject.Properties.Name -contains 'requireTaskStart' -and $mergedConfig.requireTaskStart -eq $true)
 # The explanatory note travels with the switch, otherwise the merged key is a
-# bare false with no guidance for the team that adopts harness-start.
+# bare value with no guidance on why it is on or how to turn it off.
 $noteName = @($mergedConfig.PSObject.Properties.Name | Where-Object { $_.StartsWith('_requireTaskStart') })
 Check 'required JSON merged: the task-start note follows the key' ($noteName.Count -eq 1)
 Check 'summaryContent keeps the acceptance needles' (@($mergedConfig.summaryContent.acceptance).Count -gt 0)
@@ -1095,8 +1098,8 @@ foreach ($ver in @('1.31.20', '1.31.22')) {
     Check ("real " + $ver + " config gains summaryContent") ($cfgReal.PSObject.Properties.Name -contains 'summaryContent')
     Check ("real " + $ver + " config gains recordsTracked") ($cfgReal.PSObject.Properties.Name -contains 'recordsTracked')
     Check ("real " + $ver + " config gains sqlGate") ($cfgReal.PSObject.Properties.Name -contains 'sqlGate')
-    Check ("real " + $ver + " requireTaskStart stays false") (
-        ($cfgReal.PSObject.Properties.Name -contains 'requireTaskStart') -and ($cfgReal.requireTaskStart -eq $false))
+    Check ("real " + $ver + " requireTaskStart lands as true") (
+        ($cfgReal.PSObject.Properties.Name -contains 'requireTaskStart') -and ($cfgReal.requireTaskStart -eq $true))
 
     $tplReal = [System.IO.File]::ReadAllText("$dst\.harness\changes\_template\summary.md", [System.Text.Encoding]::UTF8)
     Check ("real " + $ver + " template refreshed") ($tplReal -match 'Gate result: BLOCKED')

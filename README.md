@@ -58,14 +58,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify-package.ps1
 [PASS] version    VERSION and releases.json both say <version>
 [PASS] structure  required files present, package-only files absent
 [PASS] markers    25 template skill(s) carry balanced package/project blocks; 2 harness:upgrade block(s) well formed
-[PASS] contract   79 rule/script/doc contract(s) hold
+[PASS] contract   90 rule/script/doc contract(s) hold
 [PASS] docs       README counts, reference numbers and page version match the files
 [PASS] smoke      install -> stage 4 -> unfilled summary rejected -> SQL missing/hollow/no-op probes -> uninstall, in a temp copy
 
 package gate: OPEN
 ```
 
-79 条契约只查一件事，同一条规则在脚本、JSON、`SKILL.md`、`AGENTS.md` 和规则文件里是否一致。这类改动最常见的失手方式，是改一处、漂五处。
+90 条契约只查一件事，同一条规则在脚本、JSON、`SKILL.md`、`AGENTS.md` 和规则文件里是否一致。这类改动最常见的失手方式，是改一处、漂五处。
 
 再看行为测试：
 
@@ -181,6 +181,7 @@ AGENTS.md                    唯一常驻文件（要薄，只放每轮必须）
   changes/<feature>/         L2/L3 summary.md、迁移脚本、回滚脚本
   lessons.md                 教训索引（团队共享，写 lesson_id 前先查）
   lessons-promoted.txt       已晋升教训清单（团队共享；每条必须带 check + fails-when）
+  maintenance/<名>/          harness 自身维护记录（升级 / 体检），不占任务目录、不入 A6 均值
   metrics/                   gate.jsonl（本机门禁日志）
 .trae/                       平台发现入口：skills 链接、agents、hooks
 scripts/                     探测、扫描、阶段门、字段校验、度量、技能清单同步、卸载
@@ -214,13 +215,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 | `-SkipPlan` | 不打印上下文包，只建记录 + 过 Stage 1 |
 | `-SkipPreflight` | 跳过只读 pre-flight（git status / diff --stat / 最近提交 / 需求关键词命中历史） |
 
-`requireTaskStart` 默认 `false`：新装和升级都不启用，L0 / 纯文档 / harness-only / merge 提交不受影响。团队采用这个入口后，把它改成 `true`，pre-commit 才只在提交 `.harness/changes/<特性>/summary.md` 时校验 marker（必须存在、特性名一致、晚于上次提交）。
+`requireTaskStart` 默认 `true`：新装和升级都启用，L0 / 纯文档 / harness-only / merge 提交不受影响。pre-commit 只在提交 `.harness/changes/<特性>/summary.md` 时校验 marker（必须存在、特性名一致、晚于上次提交）。确实要关掉的，改成 `false` 并在项目里写明原因——关掉之后「先写代码后补 summary」就重新变成不可观测。
 
 ### 什么时候跑什么
 
 | 时机 | 命令 | 说明 |
 | --- | --- | --- |
-| 开工 | `scripts\harness-start.ps1 -Feature <name> -Requirement "<需求原文>"` | L2/L3 的第一条命令；`requireTaskStart` 的 pre-commit 硬校验默认关闭，采用后建议常开 |
+| 开工 | `scripts\harness-start.ps1 -Feature <name> -Requirement "<需求原文>"` | L2/L3 的第一条命令；pre-commit 对 summary 提交强制校验 marker |
 | 需求 / 模块 / 门禁预判 | `scripts\harness-plan.ps1 -Requirement "..."` | `harness-start` 内部会跑；也可单独跑，只读 |
 | 改动之后 | `scripts\suggest-flow.ps1 [-Feature <名>]` | 按真实 diff 给 L0–L3，并预填 `flow:` / `touched_modules:`；默认按当前特性过滤，避免整仓未提交改动干扰 |
 | 阶段门 | `scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature <name>` | 编译 / 测试判据真跑 `AGENTS.md` 的命令 |
@@ -328,7 +329,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 
 ## 和模板包的区别
 
-模板包假设你知道自己要什么，交给你一组文件。这里先从项目取证再决定该有什么，交付的是能拦人的门禁、字段校验和度量。模板包不检查自己，这个仓库有自己的 pre-commit、79 条跨文件契约和行为测试。
+模板包假设你知道自己要什么，交给你一组文件。这里先从项目取证再决定该有什么，交付的是能拦人的门禁、字段校验和度量。模板包不检查自己，这个仓库有自己的 pre-commit、90 条跨文件契约和行为测试。
 
 ## 平台与限制
 

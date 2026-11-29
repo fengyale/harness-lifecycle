@@ -30,6 +30,7 @@
     "assets/scripts/verify-harness.ps1",
     "assets/scripts/verify-grounding.ps1",
     "assets/scripts/metrics.ps1",
+    "assets/.harness/maintenance/README.md",
     "assets/scripts/probe-project.ps1",
     "assets/upgrade/upgrade-harness.ps1",
     "assets/upgrade/upgrade-workspace.ps1",
@@ -522,6 +523,72 @@
       "file": "assets/scripts/stage-gate.ps1",
       "pattern": "Test-UnrelatedModuleFailure",
       "why": "模块级失败豁免只对 touched 模块自声明的 test 命令生效且要求 test_skip_reason 点名该模块；逻辑丢失会让无关基础设施失败重新挡住整个收尾。"
+    },
+    {
+      "id": "task-start-default-on",
+      "file": "assets/scripts/harness-required.json",
+      "patterns": ["\"requireTaskStart\": true"],
+      "why": "开工门禁默认关闭时，「先写代码后补 summary」在机制上不可观测：门禁造好了却没人开。默认 true，只在提交 summary 时校验，代价是一条命令。"
+    },
+    {
+      "id": "task-start-default-on-upgrade",
+      "file": "assets/scripts/update-harness.ps1",
+      "patterns": ["requireTaskStart -NotePropertyValue", "add requireTaskStart: true"],
+      "why": "升级若仍写 false，存量项目永远拿不到新门禁；新装与升级必须同一默认值。"
+    },
+    {
+      "id": "task-start-writes-pointer",
+      "file": "assets/scripts/harness-start.ps1",
+      "patterns": ["harness-current-task"],
+      "why": "归因指针只能由 harness-start 与 check-summary 写入；只靠 check-summary 会让「没重跑校验」的任务整段失联（真实现场 12 个源码提交无法归因）。"
+    },
+    {
+      "id": "review-open-findings-gate",
+      "file": "assets/scripts/stage-gate.ps1",
+      "patterns": ["open-p0-findings", "still open at P0"],
+      "why": "评审发现只记录不闭环：reviews.md 里的 P0 可以挂几周没人提。阶段 10 必须有一条读索引的判据，否则「闭环」只是假设。"
+    },
+    {
+      "id": "review-unresolved-column",
+      "file": "assets/scripts/metrics.ps1",
+      "patterns": ["unresolved=yes", "Unresolved"],
+      "why": "「出现过」不等于「还没解决」。只有最新状态才能区分已修与仍欠着；缺这一列，review 闭环判据无法落地。"
+    },
+    {
+      "id": "legacy-record-exemption",
+      "file": "assets/scripts/check-summary.ps1",
+      "patterns": ["Test-LegacyRecord", "legacyBefore"],
+      "why": "历史记录缺新字段会让 verify / metrics 永久变红；豁免必须带日期上界，否则它就是一个新任务也能用的绕过开关。"
+    },
+    {
+      "id": "legacy-record-config",
+      "file": "assets/scripts/harness-required.json",
+      "patterns": ["\"summaryLegacy\"", "\"before\""],
+      "why": "豁免上界必须可配置且在项目侧显式声明；写死在脚本里等于让所有项目共享一个别人的截止日。"
+    },
+    {
+      "id": "maintenance-record-home",
+      "file": "assets/.harness/maintenance/README.md",
+      "patterns": ["harness-upgrade-", ".harness/maintenance/"],
+      "why": "升级记录写进 changes/ 会混进任务统计并污染 A6；维护记录必须有独立落点，且文档要说明旧目录怎么迁移。"
+    },
+    {
+      "id": "maintenance-excluded-from-metrics",
+      "file": "assets/scripts/metrics.ps1",
+      "patterns": ["harness-upgrade-"],
+      "why": "落点改了但统计没排除，存量项目会继续被旧目录污染；两处必须同时生效。"
+    },
+    {
+      "id": "record-skill-discipline",
+      "file": "assets/AGENTS.md",
+      "patterns": ["record-skill.ps1 -Skill"],
+      "why": "loaded_skills 是自报；没有调用记录，技能加载率就只是一个自我评价，退役与 A2 判定都失去依据。"
+    },
+    {
+      "id": "resident-no-concrete-record",
+      "file": "assets/scripts/verify-harness.ps1",
+      "patterns": ["AGENTS.md names a concrete task record"],
+      "why": "常驻层写死某个特性的 summary 路径，会让之后每个任务读到一条只对过去成立的纪律（真实现场已发生）。"
     }
   ]
 }

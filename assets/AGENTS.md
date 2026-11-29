@@ -145,9 +145,11 @@
 | `.harness/changes/<特性名>/evidence/` | 编译日志 / EXPLAIN / 查询结果摘要 / 截图；`summary.md` 只引用路径（可选，不新增硬门禁） |
 | `.harness/changes/<特性名>/db-migrations.sql` | 迁移脚本（与 `rollback.sql` **必须成对**） |
 | `.harness/changes/<特性名>/rollback.sql` | 回滚脚本 |
+| `.harness/maintenance/<名>/notes.md` | harness 自身维护（升级 / 体检 / 脚本调整）：**不占任务目录**，不参与 A6 均值 |
 
 > 证据统一放 `evidence/`，`summary.md` 只引用路径；除已有的 `sql_review` 证据锚点外不新增硬门禁。
 > 跨仓特性在**每个仓库各留一份** `summary.md`，用 `linked_records` 指向另一个仓库的记录（`repo:path` 或 URL；无跨仓记录写 `-`）；门禁不校验对端仓库。
+> **harness 自身的维护记录不进 `.harness/changes/`**：写成 `changes/harness-upgrade-*` 会混进任务统计、稀释 A6；放到 `.harness/maintenance/`。
 
 ### 校验与门禁
 
@@ -174,7 +176,8 @@
 
 ## AI 编码纪律（与 `开发流程规范.md` 保持一致，此处只留摘要）
 
-- **开工第一件事**：见文件顶部「开工第一件事（不可跳过）」。L2/L3 先跑 `scripts\harness-start.ps1 -Feature 特性名 -Requirement "需求原文"`（出上下文、建 summary 骨架、过 Stage 1、写 `.git/harness-task-started`），Stage 1 通过后再改代码；L0/L1 先在回复里写明档位，再走轻量路径。`requireTaskStart` 默认 false（升级与新装都不启用，L0 / 纯文档 / harness-only / merge 提交不受影响），团队 adoption 后手动改 true；开启后 pre-commit 只在提交 `summary.md` 时校验该 marker。
+- **开工第一件事**：见文件顶部「开工第一件事（不可跳过）」。L2/L3 先跑 `scripts\harness-start.ps1 -Feature 特性名 -Requirement "需求原文"`（出上下文、建 summary 骨架、过 Stage 1、写 `.git/harness-task-started` 与 `.git/harness-current-task`），Stage 1 通过后再改代码；L0/L1 先在回复里写明档位，再走轻量路径。`requireTaskStart` **默认 true**（新装与升级都启用），L0 / 纯文档 / harness-only / merge 提交不受影响；pre-commit 只在提交 `summary.md` 时校验 marker。确需关闭的，改 false 并写清原因。
+- **加载技能就记一笔**：每真正调用一个技能，顺手跑 `scripts\record-skill.ps1 -Skill <名>`（不填 `-Feature` 时读 `.git/harness-current-task`）。`loaded_skills` 是自报，日志是它的证据；阶段 10 会对「声明但无调用记录」的技能报 WARN。
 - **超限例外**：跨模块改造、数据迁移、上线评审可多读，在 `summary.md` 写一行「额外读取：… ｜ 原因：…」。
 - **单次变更量 ≤ 文件总量的 40%**，超过必须拆分；每次改完必须过上面的"必跑命令"。多智能体并行时，读代码可并行，**编译 / 测试 / 迁移一次只跑一个**，避免共享 target 与 fixture 互相污染
 - **先定档再落盘**：L0（纯文档 / 注释 / 格式 / typo，不改行为）不建记录；L1（单文件、diff ≤30 行、不碰公共层 / DB / 配置 / 接口）只在 `.harness/changes/_small.md` 追加一行，**提交时 pre-commit 按实际 diff 核对，超过 1 文件或 30 行会被拒绝**；L2/L3 先复制 `.harness/changes/_template/summary.md` 到 `.harness/changes/` 下的特性目录（目录名即特性名），运行 `check-summary.ps1 -Feature 特性名 -Stage initial` 通过后**单独提交一次**（只含 `.harness/` 下文件），再改代码——pre-commit 会拒绝「新增 summary + `.harness/` 之外的改动」同一个提交，因为 git 只能看提交顺序、看不到编辑顺序。`/plan` 模式的计划必须写进对应记录，不能只留在工具的计划面板。只读排查用 `scripts\harness-start.ps1 -Investigation`（`flow: L1` + `record_kind: investigation`），验收 / 影响 / 任务三节不强制。

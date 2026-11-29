@@ -6,8 +6,8 @@
   "recordsTracked": true,
   "_groundingStrict说明": "true = 有代码的项目里，技能没有 E1/E2 锚点直接 FAIL（新装默认）。false = 只报 WARN（默认给升级项目，等锚点补齐后再打开）。升级不会自动改成 true。",
   "groundingStrict": true,
-  "_requireTaskStart说明": "默认 false：首次安装与升级都不启用，L0 / 纯文档 / harness-only / merge 提交不会被误拦。团队采用 scripts/harness-start.ps1 后手动改 true；开启后 pre-commit 只在提交 .harness/changes/<特性>/summary.md 时校验 .git/harness-task-started（feature 与提交路径一致、at 晚于 HEAD 提交），其余提交放行。",
-  "requireTaskStart": false,
+  "_requireTaskStart说明": "默认 true：首次安装与升级都启用。pre-commit 只在提交 .harness/changes/<特性>/summary.md 时校验 .git/harness-task-started（feature 与提交路径一致、at 晚于 HEAD 提交），L0 / 纯文档 / harness-only / merge / 非 summary 提交一律放行。确需关闭的在升级后手动改 false 并在本项目说明原因。",
+  "requireTaskStart": true,
   "sqlGate": true,
   "sqlReview": {
     "_说明": "check-summary.ps1 -Stage final 用它检查 sql_review 的结论与证据是否自相矛盾：结论写通过/已改写，但四层或计划里仍有已定义的未验证标记，就直接 FAIL；值里引用的 .harness 路径必须存在。noneMarkers 命中则视为本条不适用。",
@@ -44,6 +44,10 @@
     "p2FinalStatuses": ["已修", "转待办", "接受", "不适用"],
     "fingerprintPattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
     "columns": ["severity", "scope", "status", "fingerprint", "problem", "evidence", "disposition"]
+  },
+  "_summaryLegacy说明": "历史记录豁免：summary.md 写 legacy: yes 且其日期早于 before（YYYY-MM-DD）时，check-summary -Stage final 跳过收尾字段校验，metrics 也不把它计入 corrections 均值。before 为空表示不启用豁免；新任务即使写了 legacy: yes 也不生效，所以它不能当绕过门禁的开关。",
+  "summaryLegacy": {
+    "before": ""
   },
   "summaryContent": {
     "_说明": "check-summary.ps1 用它校验「编码前必须存在」的三节内容：功能点与验收标准、影响面（或技术变更清单，二者至少一节有内容）、任务拆分。每节至少要有一行真实内容（不是占位符，不是表头）。只写字段名不写内容，等于没做需求分析。中文节名放在这里，脚本保持纯 ASCII。",

@@ -182,6 +182,7 @@ $stageDefs = @(
     New-Stage '10' 'distill' @(
         @{ Id='distill-recorded'; Kind='AUTO';  Text='summary.md has a distill / lesson section' },
         @{ Id='lessons-asserted'; Kind='AUTO';  Text='every repeated lesson is promoted into a check' },
+        @{ Id='open-p0-findings'; Kind='AUTO';  Text='no review finding is still open at P0 (reviews.md is refreshed by the lesson step above)' },
         @{ Id='corrections-attributed'; Kind='AUTO'; Text='corrections carry a lesson_id so they can be promoted' },
         @{ Id='summary-fields-final'; Kind='AUTO'; Text='summary.md fields are complete and valid' },
         @{ Id='checks-really-fail'; Kind='HUMAN'; Text='opened every promoted lesson check and confirmed it fails when that lesson is reintroduced' },
@@ -875,6 +876,31 @@ function Test-Criterion {
             }
             if ($anyRan) { return @{ Ok=$true; Detail=("repeated lessons have checks; {0} stage10-mounted check file(s) ran clean" -f $ranPaths.Count) } }
             return @{ Ok=$true; Detail='repeated lessons have checks' }
+        }
+        'open-p0-findings' {
+            # reviews.md is refreshed by the lessons-asserted step just above, so
+            # this reads the current index rather than a stale one. Only P0 blocks:
+            # a P1 may legally close as deferred with a linked record, and turning
+            # that into a hard stop would push people to mark findings as fixed.
+            $reviewsFile = Join-Path $ProjectRoot '.harness\reviews.md'
+            if (-not (Test-Path -LiteralPath $reviewsFile)) {
+                return @{ Ok=$true; Detail='no review index yet (no findings recorded)' }
+            }
+            $openP0 = @()
+            foreach ($line in [System.IO.File]::ReadAllLines($reviewsFile, [System.Text.Encoding]::UTF8)) {
+                $t = $line.Trim()
+                if (-not $t.StartsWith('|')) { continue }
+                $cells = @($t.Trim('|') -split '\|' | ForEach-Object { $_.Trim() })
+                if ($cells.Count -lt 7) { continue }
+                # | fingerprint | severity | status | tasks | first | last | unresolved | example |
+                if ($cells[1] -ne 'P0') { continue }
+                if ($cells[6] -ne 'yes') { continue }
+                $openP0 += $cells[0]
+            }
+            if ($openP0.Count -gt 0) {
+                return @{ Ok=$false; Detail=("P0 finding(s) still unresolved: " + ($openP0 -join ', ') + " -- fix them, or record an accepted status with the reason in the newer summary") }
+            }
+            return @{ Ok=$true; Detail='no P0 finding is still open' }
         }
         'corrections-attributed' {
             # Accepted shapes: a bare "corrections: 3" and the template's
