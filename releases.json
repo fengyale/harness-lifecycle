@@ -1,5 +1,25 @@
 [
   {
+    "version": "1.35.2",
+    "title": "(门禁判定口径修复：占位符两套检查统一、SQL 评审绑定归因同构)",
+    "body": [
+      "- SQL 评审绑定：废除「磁盘最新 summary」兜底（真实事故：新医院的 SQL 被另一个医院",
+      "  的旧评审放行）。绑定链改为与源码归因同构——本次提交携带 summary → HARNESS_TASK",
+      "  → `.git/harness-current-task` → 唯一记录目录；多条记录且无绑定时 FAIL 并给出",
+      "  三条修复路径。ps1/py 两镜像同步（各加 1 条契约）",
+      "- 占位符口径：verify-harness 的 AGENTS.md 占位符检查与 named-record 建议此前互相",
+      "  矛盾（前者拦裸 `<...>`、后者要求写 `<feature>`）。统一为「反引号内的 `<...>` 是",
+      "  运行时替换占位符，不算模板残留」；verify-grounding 的 rules/wiki 检查同口径。",
+      "  剥离正则排除换行，防单个孤立反引号吞掉后续检测；反引号内 `<如...>` 模板示例残留",
+      "  降为 WARN 点名",
+      "- delivery_status：「不适用」限定为不会上线的改动（纯文档 / investigation / 被否决策",
+      "  方案）；L2/L3 代码改动合并后至少写 `已提交未部署`，部署发生在收尾后的上线后回写。",
+      "  summary 模板与流程规范同步，2 条新契约锁住",
+      "- 测试：gate-auto 新增 SQL 绑定行为断言 9 条（ps1 6 + py 3）；test-skills-registry",
+      "  新增占位符断言 6 条"
+    ]
+  },
+  {
     "version": "1.35.1",
     "title": "(模块卡保鲜与漂移检测触发)",
     "body": [
