@@ -379,6 +379,18 @@
       "why": "流程规范必须写明 CI 审计入口与 [L0] 豁免，否则项目不知道如何补上本地看不到的反序场景。"
     },
     {
+      "id": "delivery-not-applicable-scope",
+      "file": "assets/.harness/rules/开发流程规范.md",
+      "patterns": ["不适用` 只给不会上线的改动", "上线后回写"],
+      "why": "delivery_status 的「不适用」是合法终态，L2/L3 滥用它会让部署闭环失去信号；流程规范必须写明它的适用范围与部署后回写约定。"
+    },
+    {
+      "id": "delivery-not-applicable-in-template",
+      "file": "assets/.harness/changes/_template/summary.md",
+      "patterns": ["只给不会上线的改动", "上线后回写"],
+      "why": "summary 模板是 agent 填 delivery_status 时唯一在场的对齐文本；模板不写适用范围，agent 会继续选最省事的「不适用」。"
+    },
+    {
       "id": "core-skill-stop-conditions",
       "file": "assets/.harness/skills/main-dev/request-analysis/SKILL.md",
       "patterns": ["### 定档判据", "### 什么时候必须停下来问"],

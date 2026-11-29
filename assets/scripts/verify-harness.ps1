@@ -858,9 +858,25 @@ if ($agentsSections.Count -gt 0 -and (Test-Path -LiteralPath $agentsPath)) {
     # template residue: any "<...>" slot must be replaced by facts or TODO.
     # Matching only the ASCII example prefix let a "# <project>" title survive.
     # Comments are stripped first: the skills-index marker pair is plumbing and
-    # must not make a filled AGENTS.md look like a template.
-    if ((Remove-HtmlComment $agentsText) -match '<[^<>\r\n]+>') {
+    # must not make a filled AGENTS.md look like a template. Inline code is
+    # stripped too: "<feature>" in a command example is a runtime substitution
+    # the next task fills, not an unfilled project fact -- the resident layer
+    # must point at records generically, and the named-record check below is
+    # what enforces that.
+    $agentsProbed = Remove-HtmlComment $agentsText
+    # [^`\r\n] keeps an unmatched backtick from swallowing placeholders on later
+    # lines; inline code never spans lines in this file's own templates.
+    $agentsProbed = $agentsProbed -replace '`[^`\r\n]*`', ''
+    if ($agentsProbed -match '<[^<>\r\n]+>') {
         Add-Result 'agents' 'FAIL' 'template placeholder left in AGENTS.md (replace every <...> with project facts or TODO)'
+    }
+    # Inline code is exempt above, but "<like ...>" inside backticks is the
+    # template's own example marker: a filled project has replaced them all.
+    # Guidance only (WARN) -- the bare-slot FAIL above already catches an
+    # uncompiled file, this names the leftover examples explicitly.
+    $backtickedExamples = @([regex]::Matches($agentsText, '`<([^`\r\n]{1,40})>`') | ForEach-Object { $_.Groups[1].Value })
+    if ($backtickedExamples.Count -gt 0) {
+        Add-Result 'agents' 'WARN' ('AGENTS.md still carries ' + $backtickedExamples.Count + ' backticked template example(s) like <' + $backtickedExamples[0] + '>; replace them with real project facts')
     }
 
     # depth: headings alone are "hollow". Check that the load-bearing sections
@@ -920,6 +936,9 @@ if ($agentsSections.Count -gt 0 -and (Test-Path -LiteralPath $agentsPath)) {
     # .harness/changes/addition-charge-doctor-remind/summary.md" was a real line
     # that had to be read, disbelieved and manually corrected in every later
     # task. Placeholders and the index rows are fine; a named record dir is not.
+    # This scan deliberately does NOT strip inline code: a concrete name stays a
+    # concrete name inside backticks, and only the <...> placeholder scan above
+    # treats code spans as runtime substitutions.
     $namedRecords = @()
     foreach ($m in [regex]::Matches($agentsText, '\.harness[\\/]changes[\\/]([A-Za-z0-9][A-Za-z0-9_.\-]*)[\\/]summary\.md')) {
         $nm = $m.Groups[1].Value
@@ -927,7 +946,7 @@ if ($agentsSections.Count -gt 0 -and (Test-Path -LiteralPath $agentsPath)) {
         if ($namedRecords -notcontains $m.Value) { $namedRecords += $m.Value }
     }
     if ($namedRecords.Count -gt 0) {
-        Add-Result 'agents' 'WARN' ('AGENTS.md names a concrete task record: ' + ($namedRecords -join ', ') + ' -- the resident layer must not point at one feature; use the <feature> placeholder')
+        Add-Result 'agents' 'WARN' ('AGENTS.md names a concrete task record: ' + ($namedRecords -join ', ') + ' -- the resident layer must not point at one feature; use <feature> in inline code (a backticked placeholder passes the placeholder check)')
     }
 }
 

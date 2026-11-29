@@ -790,7 +790,10 @@ if ($newProject -and -not $codeExists) {
 # code names rather than slots -- otherwise every generic would be a failure.
 function Test-ProsePlaceholder {
     param([string]$Line)
-    # html comments and autolinks are ordinary markdown, not slots
+    # html comments and autolinks are ordinary markdown, not slots.
+    # Inline code is stripped too: "<feature>" inside backticks is a runtime
+    # substitution the next task fills (the template itself uses that shape),
+    # not an unfilled project fact.
     $probe = $Line -replace '<!--.*?-->', ''
     $probe = $probe -replace '`[^`]*`', ''
     foreach ($m in [regex]::Matches($probe, '<([^<>]*)>')) {

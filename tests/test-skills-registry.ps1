@@ -320,6 +320,15 @@ Check 'real content passes fill-depth' ($LASTEXITCODE -eq 0)
 Add-Content -LiteralPath $structPath -Value ('| a | `List<String>` | `' + [char]0x2026 + '` |') -Encoding UTF8
 $g = Invoke-Harness "$proj\scripts\verify-grounding.ps1" @{ Root = $proj } | Out-String
 Check 'inline code is not a placeholder' ($LASTEXITCODE -eq 0)
+# The record-association prose tells the project to write a record path with a
+# <feature> stand-in inside backticks; that is a runtime substitution, not a
+# leftover template slot.
+$feRule = 'record: `.harness/changes/<' + (-join ([char]0x7279, [char]0x6027)) + '>/summary.md`'
+Add-Content -LiteralPath $structPath -Value $feRule -Encoding UTF8
+$g = Invoke-Harness "$proj\scripts\verify-grounding.ps1" @{ Root = $proj } | Out-String
+Check 'a backticked feature stand-in passes fill-depth' ($LASTEXITCODE -eq 0)
+$keptFe = @([System.IO.File]::ReadAllLines($structPath, [System.Text.Encoding]::UTF8) | Where-Object { $_ -ne $feRule })
+[System.IO.File]::WriteAllLines($structPath, $keptFe, (New-Object System.Text.UTF8Encoding($false)))
 
 Step 'skills index: the directory is the only source of truth'
 # The per-category table used to be maintained by hand in .harness/skills/README.md
@@ -461,6 +470,43 @@ $nameWord = [char]0x540D
 [System.IO.File]::AppendAllText("$proj\AGENTS.md", ('# <' + $slotWord + '>/<' + $nameWord + '>' + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 $out = RunVerify
 Check 'a real slot is still a placeholder' ($out -match 'template placeholder left in AGENTS\.md')
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", $agentsKeep, (New-Object System.Text.UTF8Encoding($false)))
+
+Step 'AGENTS.md: an inline-code placeholder is not template residue'
+# The named-record guidance tells a project to write ".harness/changes/<feature>/"
+# inside backticks. A bare <...> scan read that as template residue and the two
+# checks contradicted each other; only a slot OUTSIDE inline code is residue.
+# The whole file is replaced: the package AGENTS.md template itself is full of
+# real slots, which would fail for an unrelated reason.
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", @(
+    '# demo project',
+    '',
+    'record: `' + ('.harness/changes/<' + (-join ([char]0x7279, [char]0x6027)) + '>/summary.md') + '`',
+    ''
+), (New-Object System.Text.UTF8Encoding($false)))
+$out = RunVerify
+Check 'an inline-code placeholder is not a placeholder' (-not ($out -match 'template placeholder left in AGENTS\.md'))
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", ('record: <' + (-join ([char]0x7279, [char]0x6027)) + '>' + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+$out = RunVerify
+Check 'a bare angle placeholder outside code still fails' ($out -match 'template placeholder left in AGENTS\.md')
+# An unmatched backtick must not swallow placeholders on later lines: the strip
+# regex excludes line breaks, so the slot after the lone backtick still fails.
+$loneTickFile = @(
+    '# demo project',
+    '',
+    'a ` b',
+    ('record: <' + (-join ([char]0x7279, [char]0x6027)) + '>')
+)
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", (($loneTickFile -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+$out = RunVerify
+Check 'an unmatched backtick does not hide a later slot' ($out -match 'template placeholder left in AGENTS\.md')
+# The template wraps its own examples as `<like ...>`; a filled project has
+# replaced them, so leftovers stay visible as a WARN (the FAIL above catches an
+# uncompiled file anyway).
+$exWord = (-join ([char]0x5982, [char]0x547D, [char]0x4EE4))
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", ('compile: `<' + $exWord + '>`' + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+$out = RunVerify
+Check 'a backticked template example is a WARN' ($out -match 'WARN\]\s+agents.*backticked template example')
 [System.IO.File]::WriteAllText("$proj\AGENTS.md", $agentsKeep, (New-Object System.Text.UTF8Encoding($false)))
 
 Step 'tracked: ignored core files warn, tracked ones do not'
