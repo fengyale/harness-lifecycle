@@ -9,6 +9,10 @@ baseline/
 
 # local working notes (not part of the package)
 TODO-*.md
+近期待处理计划.md
+# staging area for the external-facing write-up (概要说明 + 详细说明); not linked
+# from any published page yet, so it stays local until that decision is made
+/harness-lifecycle资料/
 /.trae/documents/
 /.trae/specs/
 /.trae.zip
@@ -17,6 +21,9 @@ TODO-*.md
 .drawio-tmp/
 .trae-html-share-packages/
 dist/
+# diagram sources (drawio/svg pairs + the 1.8 MB exported svg); the published
+# pages carry their own PNGs, these are editable sources only
+/docs/diagrams/
 
 # maintainer-local (this repository is the package, not a project using it).
 # Product assets live under assets/; these root-level copies only exist so the

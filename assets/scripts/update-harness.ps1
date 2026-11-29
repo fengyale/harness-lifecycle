@@ -103,7 +103,7 @@ $MergeKnown = -not $NoMergeKnown
 # One list for both the delta report and the actual merge. Two copies used to be
 # maintained by hand, so adding a key could report "by hand" while the merge
 # quietly did it (or vice versa). Keep this the only place to edit.
-$script:MergeKeys = @('required', 'requiredAnyOf', 'sqlGate', 'sqlReview', 'summaryContent', 'skillEvidence', 'recordsTracked', 'groundingStrict', 'reviewLedger', 'reviewLedgerStrict', 'deliveryStatus', 'deliveryStatusStrict', 'requireTaskStart')
+$script:MergeKeys = @('required', 'requiredAnyOf', 'sqlGate', 'sqlReview', 'summaryContent', 'summaryLegacy', 'skillEvidence', 'recordsTracked', 'groundingStrict', 'reviewLedger', 'reviewLedgerStrict', 'deliveryStatus', 'deliveryStatusStrict', 'requireTaskStart')
 
 # summaryContent is the section vocabulary of the package-owned summary template.
 # A renamed template heading must reach an upgraded project, but project aliases
@@ -329,9 +329,15 @@ function Get-RequiredDelta {
         # Documentation keys are skipped by the unknown-key report, so the note
         # that explains a new switch has to be named here or it disappears.
         foreach ($p in @($src.PSObject.Properties)) {
-            if (-not $p.Name.StartsWith('_requireTaskStart')) { continue }
+            if (-not $p.Name.StartsWith('_requireTaskStart') -and -not $p.Name.StartsWith('_summaryLegacy')) { continue }
             if ($dst.PSObject.Properties.Name -contains $p.Name) { continue }
             $parts += ('add ' + $p.Name + ' (config note)')
+        }
+        # The legacy-record cutoff itself is a new key: name it so the upgrade
+        # report does not leave the reader guessing why an old summary still fails.
+        if (($src.PSObject.Properties.Name -contains 'summaryLegacy') -and
+            -not ($dst.PSObject.Properties.Name -contains 'summaryLegacy')) {
+            $parts += 'add summaryLegacy { before: "" } (historical-record exemption is off until a cutoff date is set)'
         }
         # Old projects that followed the previous "delete the rule" opt-out may
         # have left the gate scripts behind. Without this hint the new pair
@@ -804,6 +810,15 @@ function Merge-RequiredJson {
         if (-not $p.Name.StartsWith('_requireTaskStart')) { continue }
         if (($cfg.PSObject.Properties.Name -contains $p.Name) -and $cfg.PSObject.Properties[$p.Name].Value -eq $p.Value) { continue }
         if ($cfg.PSObject.Properties.Name -contains $p.Name) { $cfg.PSObject.Properties.Remove($p.Name) }
+        $cfg | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value
+    }
+    # The legacy-record switch ships with an explanatory note. It is a pure
+    # package-side default (the cutoff is empty, so nothing is exempt), so both
+    # the key and its note travel together; a project that set its own cutoff
+    # keeps its value because the copy above only fills a missing key.
+    foreach ($p in @($src.PSObject.Properties)) {
+        if (-not $p.Name.StartsWith('_summaryLegacy')) { continue }
+        if ($cfg.PSObject.Properties.Name -contains $p.Name) { continue }
         $cfg | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value
     }
     [System.IO.File]::WriteAllText($DstPath, (($cfg | ConvertTo-Json -Depth 10) + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))

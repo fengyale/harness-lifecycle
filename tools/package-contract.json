@@ -567,6 +567,12 @@
       "why": "豁免上界必须可配置且在项目侧显式声明；写死在脚本里等于让所有项目共享一个别人的截止日。"
     },
     {
+      "id": "legacy-record-merged-on-upgrade",
+      "file": "assets/scripts/update-harness.ps1",
+      "patterns": ["'summaryLegacy'", "_summaryLegacy"],
+      "why": "新键没进合并白名单时，升级项目拿不到它，check-summary 的豁免分支会永久静默跳过——脚本升级了却没有对应配置。"
+    },
+    {
       "id": "maintenance-record-home",
       "file": "assets/.harness/maintenance/README.md",
       "patterns": ["harness-upgrade-", ".harness/maintenance/"],

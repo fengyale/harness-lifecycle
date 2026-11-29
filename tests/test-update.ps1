@@ -606,6 +606,13 @@ Check 'required JSON merged: requireTaskStart is true on upgrade' ($mergedConfig
 # bare value with no guidance on why it is on or how to turn it off.
 $noteName = @($mergedConfig.PSObject.Properties.Name | Where-Object { $_.StartsWith('_requireTaskStart') })
 Check 'required JSON merged: the task-start note follows the key' ($noteName.Count -eq 1)
+# The legacy-record cutoff is a new key with an empty default: without it the
+# upgraded project cannot exempt its old summaries at all, and check-summary
+# would silently skip the exemption branch forever.
+Check 'required JSON merged: summaryLegacy arrives with the upgrade' ($mergedConfig.PSObject.Properties.Name -contains 'summaryLegacy')
+Check 'required JSON merged: summaryLegacy.before defaults to empty' ($mergedConfig.summaryLegacy -and ([string]$mergedConfig.summaryLegacy.before) -eq '')
+$legacyNote = @($mergedConfig.PSObject.Properties.Name | Where-Object { $_.StartsWith('_summaryLegacy') })
+Check 'required JSON merged: the summaryLegacy note follows the key' ($legacyNote.Count -eq 1)
 Check 'summaryContent keeps the acceptance needles' (@($mergedConfig.summaryContent.acceptance).Count -gt 0)
 Check 'required JSON merged: project note kept' ($mergedConfig._note -eq 'old install')
 Check 'required JSON merged: legacy ps1 entry removed' (-not (@($mergedConfig.required) -contains 'scripts/red-line-scan.ps1'))
