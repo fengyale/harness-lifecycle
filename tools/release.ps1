@@ -192,6 +192,7 @@ function Update-DocsVersions {
     param([string]$RootPath, [string]$NewVersion, [string]$TitleText)
     $targets = @(
         (Join-Path $RootPath 'docs\usage-and-mechanism.html'),
+        (Join-Path $RootPath 'docs\overview.html'),
         (Join-Path $RootPath 'docs\case-study\README.md'),
         (Join-Path $RootPath 'docs\case-study\README.en.md')
     )
@@ -200,7 +201,7 @@ function Update-DocsVersions {
         $read = Read-TextWithBom -Path $p
         $text = $read.Text
         $name = [System.IO.Path]::GetFileName($p)
-        if ($name -eq 'usage-and-mechanism.html') {
+        if ($name -eq 'usage-and-mechanism.html' -or $name -eq 'overview.html') {
             $text = [regex]::Replace($text, 'v\d+\.\d+\.\d+', ('v' + $NewVersion))
         } elseif ($p -like '*README.en.md') {
             $text = [regex]::Replace($text, 'The package itself is now v\d+\.\d+\.\d+', ('The package itself is now v' + $NewVersion))

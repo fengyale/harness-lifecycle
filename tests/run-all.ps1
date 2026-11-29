@@ -72,7 +72,11 @@ function Get-GitPathList {
             if ($null -eq $line) { continue }
             $text = [string]$line
             if ($text.Length -le 3) { continue }
+            $xy = $text.Substring(0, 2)
             $p = $text.Substring(3).Trim()
+            # Untracked files (??) are maintainer notes / scratch dirs; they are
+            # not part of any suite mapping and only force a needless full run.
+            if ($xy -eq '??') { continue }
             if ($p -match '^\S+ -> (.+)$') { $p = $Matches[1] }
             $paths.Add(($p.Trim('"')))
         }
@@ -104,6 +108,7 @@ function Get-ChangedSuites {
     }
     foreach ($raw in $paths) {
         $p = ($raw -replace '\\', '/')
+        # Editing run-all itself (mapping logic) is safest validated by a full run.
         if ($p -eq 'tests/run-all.ps1') { Add-Suite $allSuites; continue }
         if ($p -eq 'tests/test-lib.ps1') { Add-Suite @('gate-auto.ps1', 'regression.ps1', 'test-update.ps1', 'test-skills-registry.ps1'); continue }
         if ($p -match '^tests/fixtures/') { Add-Suite @('test-update.ps1'); continue }
@@ -116,6 +121,7 @@ function Get-ChangedSuites {
         if ($p -match '^assets/scripts/(check-summary|stage-gate|install-git-hooks|red-line-scan|sql-review-gate)\.(ps1|py)$') {
             Add-Suite @('gate-auto.ps1', 'regression.ps1'); continue
         }
+        if ($p -eq 'assets/scripts/setup-links.ps1') { Add-Suite @('regression.ps1', 'test-skills-registry.ps1'); continue }
         if ($p -match '^assets/scripts/(metrics|verify-harness|verify-grounding|sync-skills-index)\.ps1$') {
             Add-Suite @('regression.ps1', 'test-skills-registry.ps1', 'test-probe.ps1'); continue
         }
@@ -145,6 +151,9 @@ function Get-ChangedSuites {
         if ($p -eq 'assets/scripts/harness-required.json') { Add-Suite @('test-update.ps1'); continue }
         if ($p -eq 'assets/scripts/audit-order.ps1') { Add-Suite @('test-audit-order.ps1'); continue }
         if ($p -match '^assets/scripts/probe-[^/]*\.ps1$') { Add-Suite @('test-probe.ps1'); continue }
+        # verify-package.ps1 guards every suite's own invariants (counts, encodings,
+        # contracts); editing it affects all suites' fixtures equally.
+        if ($p -eq 'tools/verify-package.ps1') { Add-Suite $allSuites; continue }
         # Local-only / ignored paths must not turn every -Changed run into a full
         # run. They are not part of the shipped package.
         if ($p -match '^(\.trae/|dist/|\.screenshots/|\.vscode/|\.idea/|TODO-[^/]*\.md$)') { continue }

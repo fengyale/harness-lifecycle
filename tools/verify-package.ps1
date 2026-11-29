@@ -544,6 +544,24 @@ if (Test-Path -LiteralPath $htmlPath) {
                     $docsBad++
                 }
             }
+            # Every other "<N> tiao kua-wen-jian qi-yue" mention (the hero .stat
+            # block) must match too; a stale "70" survived there because only the
+            # chip was checked. Phrase chars come from the code points above.
+            foreach ($m in [regex]::Matches($html, '(\d+)\s*' + $tiao + $kuaWenJian + $qiYue)) {
+                if ([int]$m.Groups[1].Value -ne $contractTotal) {
+                    Add-Result 'docs' 'FAIL' "docs\usage-and-mechanism.html says '$($m.Value)' but the package has $contractTotal contracts"
+                    $docsBad++
+                }
+            }
+            # The ".ps1" badge must match the parse count (assets + tools + tests).
+            # The optional CJK counter word is built from its code point.
+            $geCn = [string][char]0x4E2A
+            foreach ($m in [regex]::Matches($html, '(\d+)\s*(?:' + $geCn + ' )?\.ps1')) {
+                if ([int]$m.Groups[1].Value -ne $ps1N) {
+                    Add-Result 'docs' 'FAIL' "docs\usage-and-mechanism.html says '$($m.Groups[1].Value) .ps1' but the package parses $($ps1N)"
+                    $docsBad++
+                }
+            }
         }
     }
 }

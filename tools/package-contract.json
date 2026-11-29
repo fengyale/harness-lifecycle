@@ -214,6 +214,20 @@
       "why": "技能注册名是外部入口；改名漏一处会让平台安装成旧名。"
     },
     {
+      "id": "promotion-threshold-in-skill",
+      "file": "SKILL.md",
+      "patterns": ["门禁是最后的升级"],
+      "forbid": "宁可少写三条规范",
+      "why": "1fc65f7 定调：先引导，过三条准入才门禁。SKILL 0.2 的旧推论二（宁可少写规范也要做门禁）与新口径相反；装包 AI 每轮读它，倒退回去会让每次安装都倾向过度设防。"
+    },
+    {
+      "id": "promotion-threshold-in-rules",
+      "file": "assets/.harness/rules/开发流程规范.md",
+      "patterns": ["三条准入"],
+      "forbid": "能做成门禁的优先",
+      "why": "流程规范是项目内 AI 的常读文件；晋升口诀如果只写单向「升级门禁」，复盘会把新教训直接做成红线，绕过三条准入。"
+    },
+    {
       "id": "readme-on-demand-loading",
       "file": "README.md",
       "patterns": ["一次任务是怎么被引导的", "命中当前任务才加载正文", "loaded_skills"],
