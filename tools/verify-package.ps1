@@ -529,6 +529,16 @@ if (Test-Path -LiteralPath $htmlPath) {
                 break
             }
         }
+        # The header comment says "explainer for Harness Lifecycle 1.32.1" with no
+        # "v", so the check above never saw it and it drifted two releases. Only
+        # the "<product name> <x.y.z>" shape is asserted: body text also cites
+        # "from 1.31.25 the gate refreshes ..." and those historical dates are
+        # correct as written.
+        $nameVer = [regex]::Match($html, '(?i)Harness Lifecycle\s+(\d+\.\d+\.\d+)')
+        if ($nameVer.Success -and $nameVer.Groups[1].Value -ne $verNow) {
+            Add-Result 'docs' 'FAIL' "docs\usage-and-mechanism.html header says 'Harness Lifecycle $($nameVer.Groups[1].Value)'; expected $verNow"
+            $docsBad++
+        }
         if ($contractTotal -gt 0) {
             # The hero chip "<b>52</b> ... " quotes the contract count; the version
             # check alone let a stale "26" survive there.
@@ -553,6 +563,15 @@ if (Test-Path -LiteralPath $htmlPath) {
                     $docsBad++
                 }
             }
+            # The short form "<N> tiao qi-yue" (no "cross-file") appears in the
+            # self-check card. It was the one wording the checks above missed, so
+            # "77 contracts" survived two releases next to a correct "91".
+            foreach ($m in [regex]::Matches($html, '(\d+)\s*' + $tiao + $qiYue + '(?!\s*' + $kuaWenJian + ')')) {
+                if ([int]$m.Groups[1].Value -ne $contractTotal) {
+                    Add-Result 'docs' 'FAIL' "docs\usage-and-mechanism.html says '$($m.Value)' but the package has $contractTotal contracts"
+                    $docsBad++
+                }
+            }
             # The ".ps1" badge must match the parse count (assets + tools + tests).
             # The optional CJK counter word is built from its code point.
             $geCn = [string][char]0x4E2A
@@ -561,6 +580,28 @@ if (Test-Path -LiteralPath $htmlPath) {
                     Add-Result 'docs' 'FAIL' "docs\usage-and-mechanism.html says '$($m.Groups[1].Value) .ps1' but the package parses $($ps1N)"
                     $docsBad++
                 }
+            }
+        }
+    }
+}
+
+# The second published page (docs\overview.html) carried its own version markers
+# and was never checked: it sat at v1.34.1 for a whole release while the other
+# page was updated. Assert every vX.Y.Z occurrence in it, same as above.
+$overviewPath = Join-Path (Join-Path $repoRoot 'docs') 'overview.html'
+if (Test-Path -LiteralPath $overviewPath) {
+    $ovNow = ''
+    if (Test-Path -LiteralPath $verPath) {
+        $ovFirst = @([System.IO.File]::ReadAllLines($verPath, [System.Text.Encoding]::UTF8) | Select-Object -First 1)[0]
+        if ($ovFirst -match 'VERSION\s+(\d+\.\d+\.\d+)') { $ovNow = $matches[1] }
+    }
+    if ($ovNow) {
+        $ov = Get-Content -LiteralPath $overviewPath -Raw -Encoding UTF8
+        foreach ($h in @([regex]::Matches($ov, 'v(\d+\.\d+\.\d+)'))) {
+            if ($h.Groups[1].Value -ne $ovNow) {
+                Add-Result 'docs' 'FAIL' "docs\overview.html says $($h.Value); expected v$ovNow"
+                $docsBad++
+                break
             }
         }
     }

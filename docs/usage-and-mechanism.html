@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Harness Lifecycle · 使用与工作机制</title>
 <!--
-  Self-contained visual explainer for Harness Lifecycle 1.32.1.
+  Self-contained visual explainer for Harness Lifecycle 1.35.0.
   No external JS. Fonts are optional; every font has a local fallback.
   Palette: warm terracotta + sage. Layout: sticky TOC, cards, CSS pipeline,
   semantic tables and a CSS timeline. Everything opens offline.
@@ -664,10 +664,10 @@
         <div class="stat"><div class="num">10</div><div class="label">阶段</div></div>
         <div class="stat stat--sage"><div class="num">25</div><div class="label">技能模板</div></div>
         <div class="stat stat--teal"><div class="num">37</div><div class="label">个 .ps1</div></div>
-        <div class="stat stat--plum"><div class="num">91</div><div class="label">条跨文件契约</div></div>
+        <div class="stat stat--plum"><div class="num">94</div><div class="label">条跨文件契约</div></div>
       </div>
       <div class="hero-chips">
-        <span class="badge"><b>91</b> 条跨文件契约</span>
+        <span class="badge"><b>94</b> 条跨文件契约</span>
         <span class="badge">37 个 .ps1</span>
         <span class="badge">25 个技能模板</span>
       </div>
@@ -744,7 +744,7 @@
               <thead><tr><th>维度</th><th>模板包</th><th>Harness Lifecycle</th></tr></thead>
               <tbody>
                 <tr><td>交付物</td><td>一组文件</td><td>取证后生成的门禁、记录与指标</td></tr>
-                <tr><td>是否检查自己</td><td>不检查</td><td>91 条跨文件契约 + 六套行为测试 + 包自检</td></tr>
+                <tr><td>是否检查自己</td><td>不检查</td><td>94 条跨文件契约 + 六套行为测试 + 包自检</td></tr>
                 <tr><td>怎么保证执行</td><td>靠人记、靠提示词</td><td>git hook + 阶段门 + 字段校验 + 索引</td></tr>
                 <tr><td>怎么证明有用</td><td>说不清</td><td><code>metrics.ps1</code> 的 corrections、门禁往返、lead time、复用率</td></tr>
               </tbody>
@@ -1145,7 +1145,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\upgrade-report.ps1 -
         <div class="grid-2">
           <div class="card">
             <div class="title"><span class="dot"></span>verify-package · 9 项</div>
-            <div class="desc">parse / encoding / json / version / structure / markers / contract / docs / smoke。当前：37 个 .ps1、77 条契约、25 个技能模板。</div>
+            <div class="desc">parse / encoding / json / version / structure / markers / contract / docs / smoke。当前：37 个 .ps1、94 条契约、25 个技能模板。</div>
           </div>
           <div class="card card--sage">
             <div class="title"><span class="dot"></span>run-all · 六套</div>

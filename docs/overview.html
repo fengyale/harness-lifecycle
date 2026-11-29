@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Harness Lifecycle · 工作原理概览</title>
 <!--
-  Visual-first overview for Harness Lifecycle v1.34.1.
+  Visual-first overview for Harness Lifecycle v1.35.0.
   Kept separate from usage-and-mechanism.html (the detailed manual).
   Two Mermaid diagrams: task lifecycle with gate branches, and the skill-evidence chain.
   Fallback CSS flows are shown if the Mermaid CDN is unavailable, so the page still works offline.
@@ -387,7 +387,7 @@
   <main class="main">
 
     <header class="hero">
-      <div class="eyebrow">harness-lifecycle · v1.34.1</div>
+      <div class="eyebrow">harness-lifecycle · v1.35.0</div>
       <h1>把 AI 编码的约定<br>变成可执行的约束</h1>
       <p class="lede">
         <strong>模型能力往往不是瓶颈，包裹模型的那套系统才是。</strong>
@@ -573,7 +573,7 @@
       <div class="ve-grid ve-grid--3" style="margin-top:20px">
         <div class="ve-card ve-card--a">
           <div class="ve-card__label">开工硬约束</div>
-          <div class="ve-card__desc"><span class="tag tag--fail">FAIL</span> Stage 1 没过就不写 marker；<code>requireTaskStart</code> 默认 false，团队采用后再手动打开。</div>
+          <div class="ve-card__desc"><span class="tag tag--fail">FAIL</span> Stage 1 没过就不写 marker；<code>requireTaskStart</code> 默认 true，只在提交 summary 时校验 marker，L0 / 纯文档 / 合并提交不受影响。</div>
         </div>
         <div class="ve-card ve-card--b">
           <div class="ve-card__label">测试跳过</div>
@@ -710,7 +710,7 @@ flowchart LR
               <tr><td>模块识别</td><td>模块卡优先，路径推断兜底；推断结果是候选，不是项目真相，可用 <code>-Modules</code> 显式覆盖。</td></tr>
               <tr><td>重复检测</td><td>关键词 + 提交文件路径，不是代码级重复分析；<code>path-match</code> 优先核对，<code>keyword-only</code> 只作提示。</td></tr>
               <tr><td>测试跳过</td><td>WARN 不等于 PASS，报告单独计数；无原因仍 FAIL。</td></tr>
-              <tr><td> adoption 开关</td><td><code>requireTaskStart</code> 默认 false；<code>reviewLedgerStrict</code> 新装 true、升级 false，需补完第一张表后手动打开。</td></tr>
+              <tr><td> adoption 开关</td><td><code>requireTaskStart</code> 默认 true（关掉要写明原因）；<code>reviewLedgerStrict</code> 新装 true、升级 false，需补完第一张表后手动打开。</td></tr>
             </tbody>
           </table>
         </div>
@@ -733,7 +733,7 @@ flowchart LR
         </div>
         <div class="ve-card ve-card--c">
           <div class="ve-card__label">Week 1</div>
-          <div class="ve-card__desc">跑 <code>metrics.ps1</code> 看四指标，复盘 lessons / reviews；<code>requireTaskStart</code> 先保持 false。</div>
+          <div class="ve-card__desc">跑 <code>metrics.ps1</code> 看四指标，复盘 lessons / reviews，把仍 open 的 P0/P1 处理掉。</div>
         </div>
         <div class="ve-card ve-card--d">
           <div class="ve-card__label">采用后</div>
@@ -751,7 +751,7 @@ flowchart LR
     </section>
 
     <footer>
-      <span>本页基于 Harness Lifecycle v1.34.1</span>
+      <span>本页基于 Harness Lifecycle v1.35.0</span>
       <span>单文件、无外部字体依赖；流程图 CDN 不可达时自动切换静态流程</span>
       <span>生成日期 2026-11-25</span>
     </footer>

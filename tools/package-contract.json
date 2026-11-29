@@ -595,6 +595,24 @@
       "file": "assets/scripts/verify-harness.ps1",
       "patterns": ["AGENTS.md names a concrete task record"],
       "why": "常驻层写死某个特性的 summary 路径，会让之后每个任务读到一条只对过去成立的纪律（真实现场已发生）。"
+    },
+    {
+      "id": "docs-short-contract-count",
+      "file": "tools/verify-package.ps1",
+      "patterns": ["The short form", "appears in the"],
+      "why": "「N 条契约」这个短写法不在原校验覆盖范围内，导致 77 条契约与正确的 91 条并存在同一页两版。少一种写法就多一个静默漂移口。"
+    },
+    {
+      "id": "docs-header-version-no-v",
+      "file": "tools/verify-package.ps1",
+      "patterns": ["Harness Lifecycle\\s+", "header says"],
+      "why": "页面头部注释写的是不带 v 的版本号，只查 vX.Y.Z 会漏掉它，实测漂移了两个版本。"
+    },
+    {
+      "id": "overview-page-version",
+      "file": "tools/verify-package.ps1",
+      "patterns": ["overviewPath", "docs.overview.html says"],
+      "why": "docs/overview.html 是第二个对外页面，此前完全没有版本校验，实测落后一整个版本。每多一个未校验的发布页，就多一处静默过期。"
     }
   ]
 }

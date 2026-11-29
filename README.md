@@ -58,14 +58,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify-package.ps1
 [PASS] version    VERSION and releases.json both say <version>
 [PASS] structure  required files present, package-only files absent
 [PASS] markers    25 template skill(s) carry balanced package/project blocks; 2 harness:upgrade block(s) well formed
-[PASS] contract   91 rule/script/doc contract(s) hold
+[PASS] contract   94 rule/script/doc contract(s) hold
 [PASS] docs       README counts, reference numbers and page version match the files
 [PASS] smoke      install -> stage 4 -> unfilled summary rejected -> SQL missing/hollow/no-op probes -> uninstall, in a temp copy
 
 package gate: OPEN
 ```
 
-91 条契约只查一件事，同一条规则在脚本、JSON、`SKILL.md`、`AGENTS.md` 和规则文件里是否一致。这类改动最常见的失手方式，是改一处、漂五处。
+94 条契约只查一件事，同一条规则在脚本、JSON、`SKILL.md`、`AGENTS.md` 和规则文件里是否一致。这类改动最常见的失手方式，是改一处、漂五处。
 
 再看行为测试：
 
@@ -217,6 +217,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 
 `requireTaskStart` 默认 `true`：新装和升级都启用，L0 / 纯文档 / harness-only / merge 提交不受影响。pre-commit 只在提交 `.harness/changes/<特性>/summary.md` 时校验 marker（必须存在、特性名一致、晚于上次提交）。确实要关掉的，改成 `false` 并在项目里写明原因——关掉之后「先写代码后补 summary」就重新变成不可观测。
 
+`harness-start` 同时写归因指针 `.git/harness-current-task`，所以源码提交不需要你额外声明特性名——此前只有 `check-summary` 写指针，没重跑校验的任务整段提交会失联。
+
+### 历史记录：豁免带日期上界
+
+老项目的旧 `summary.md` 缺后来新增的字段（`lesson_id` / `sql_review` / `delivery_status`），会让体检长期变红。允许它们声明豁免，但**不是自由开关**：
+
+```json
+// scripts/harness-required.json
+"summaryLegacy": { "before": "2026-11-26" }
+```
+
+- 只有记录日期**早于**该截止日、且 `summary.md` 写了 `legacy: yes` 时才跳过收尾字段校验；
+- 新任务即使写 `legacy: yes` 也不生效——日期上界是防止它变成绕过门禁的后门；
+- `before` 为空 = 豁免不启用（默认）；正确做法仍是补齐字段，豁免只用于历史债。
+
 ### 什么时候跑什么
 
 | 时机 | 命令 | 说明 |
@@ -284,6 +299,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 - P0 必须 `已修`；P1 必须有处置（`已修` / `转待办` / `接受`）；
 - P0 / P1 必须带 kebab-case 指纹，写前先查 `.harness/reviews.md`，同一问题复用同一指纹；
 - `.harness/reviews.md` 是 `metrics.ps1` 生成的跨任务索引（团队共享），收尾时刷新；
+- **发现必须闭环**：索引带 `unresolved` 列，按**最新状态**判定（不是「出现过」）。阶段 10 的 `open-p0-findings` 只要还有未修的 P0 就 BLOCKED；`metrics.ps1` 的结论区直接点名仍 open 的 P0/P1——「记了一笔然后没人管」现在可观测；
 - `reviewLedgerStrict`：新装 `true`（缺表或表格式坏直接 FAIL），升级项目 `false`（缺表只 WARN，补完第一张表后手动改 true）。
 
 ### 四指标
@@ -329,7 +345,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 
 ## 和模板包的区别
 
-模板包假设你知道自己要什么，交给你一组文件。这里先从项目取证再决定该有什么，交付的是能拦人的门禁、字段校验和度量。模板包不检查自己，这个仓库有自己的 pre-commit、91 条跨文件契约和行为测试。
+模板包假设你知道自己要什么，交给你一组文件。这里先从项目取证再决定该有什么，交付的是能拦人的门禁、字段校验和度量。模板包不检查自己，这个仓库有自己的 pre-commit、94 条跨文件契约和行为测试。
 
 ## 平台与限制
 
