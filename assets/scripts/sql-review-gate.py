@@ -6,9 +6,10 @@ Mirrors scripts/sql-review-gate.ps1 for macOS / Linux hosts.
 BINDING (the note does NOT have to travel with the commit)
   1) a summary.md inside this commit           <- most accurate
   2) HARNESS_TASK=<feature>                    <- explicit override
-  3) newest summary.md under .harness/changes  <- fallback; the path is printed
-Missing field -> a TODO placeholder is appended automatically, but the commit is
-still refused until the placeholder is replaced with a real result.
+  3) .git/harness-current-task                 <- the attribution pointer
+  4) the only summary.md under .harness/changes <- single-record projects
+With several records and no explicit declaration the gate FAILs: picking a
+random older review once let an unrelated summary pass a new hospital's SQL.
 
 SCOPE: only source extensions that carry SQL are inspected; the gate script
 itself and all .md files are skipped.
@@ -106,14 +107,8 @@ def all_summaries(root):
             continue
         if 'summary.md' not in files:
             continue
-        p = os.path.join(dirpath, 'summary.md')
-        try:
-            m = os.path.getmtime(p)
-        except OSError:
-            continue
-        out.append((m, p))
-    out.sort(reverse=True)
-    return [p for _, p in out]
+        out.append(os.path.join(dirpath, 'summary.md'))
+    return out
 
 
 def main():
@@ -167,9 +162,34 @@ def main():
         p = os.path.join(root, '.harness', 'changes', task, 'summary.md')
         if os.path.isfile(p) and p not in candidates:
             candidates.append(p)
+    # Same attribution order the pre-commit hook uses for source changes
+    # (HARNESS_TASK -> .git/harness-current-task -> the only record directory).
+    # The old "newest summary on disk" fallback bound ANY recent review to this
+    # commit: a new hospital's SQL passed with another hospital's note.
     if not candidates:
-        for p in all_summaries(root):
-            candidates.append(p)
+        try:
+            ptr = subprocess.run(['git', '-C', root, 'rev-parse', '--git-path',
+                                  'harness-current-task'],
+                                 capture_output=True, text=True, timeout=10)
+            if ptr.returncode == 0 and ptr.stdout.strip():
+                ptr_path = ptr.stdout.strip().replace('\n', '')
+                if not os.path.isabs(ptr_path):
+                    ptr_path = os.path.join(root, ptr_path)
+                if os.path.isfile(ptr_path):
+                    with open(ptr_path, 'r', encoding='utf-8', errors='replace') as fh:
+                        first = fh.readline().strip()
+                    if first:
+                        p = os.path.join(root, '.harness', 'changes', first, 'summary.md')
+                        if os.path.isfile(p):
+                            candidates.append(p)
+        except Exception:
+            pass
+    if not candidates:
+        found = all_summaries(root)
+        # Only an UNAMBIGUOUS record tree may answer for this commit. Two or
+        # more summaries without a pointer are a refusal, not a lookup.
+        if len(found) == 1:
+            candidates.append(found[0])
 
     note, note_from = '', ''
     for c in candidates:
@@ -194,6 +214,17 @@ def main():
         return 0
 
     if not candidates:
+        # Distinguish "no record at all" from "records exist but none is bound":
+        # the first needs a new summary, the second needs a declaration.
+        found = all_summaries(root)
+        if len(found) > 1:
+            print('[FAIL] SQL changed, but multiple change records exist and none is bound to this commit.')
+            print('       an older summary must never answer for new SQL (wrong-table reviews passed this way).')
+            print('       fix it with one of:')
+            print('         1) declare the task: HARNESS_TASK=<feature> (or write the feature into the commit message as Harness-Task: <feature>)')
+            print('         2) run scripts/harness-start.ps1 -Feature <feature> first (it writes .git/harness-current-task)')
+            print('         3) include the right summary.md in this commit')
+            return 1
         print('[FAIL] SQL changed but no summary.md exists under .harness/changes/.')
         print('       create .harness/changes/<feature>/summary.md from the template, then fill:')
         print('       sql_review: <tables, estimated rows, access path / explain result>')

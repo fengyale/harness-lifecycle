@@ -536,6 +536,106 @@ git -C $proj add .harness/changes/demo/summary.md SqlDemo.sql
 git -C $proj commit -q -m workspace-config-bypass
 Expect 'commit with unstaged sqlGate=false and SQL change' $LASTEXITCODE 1
 
+Step 'SQL gate binds a review the same way the hook attributes code'
+# The old "newest summary on disk" fallback bound ANY recent review to this
+# commit: a new hospital's SQL passed with another hospital's note. The binding
+# is now the attribution order (commit -> HARNESS_TASK -> pointer -> only
+# record) and multiple records with no pointer are a refusal, not a lookup.
+# Placed BEFORE the sqlGate=false opt-out step, which deletes the gate script.
+$gateScript = "$proj\scripts\sql-review-gate.ps1"
+$diffPath = "$proj\.git\harness-sqlbind-diff.tmp"
+$sqlSummaryA = "$proj\.harness\changes\demo\summary.md"
+# The previous probe staged a copy of this summary WITHOUT the sql_review line
+# (its commit was refused); the worktree file may or may not still carry the
+# field, so build the note from a fixed line instead of a replace.
+$sumAOrig = [System.IO.File]::ReadAllText($sqlSummaryA, [System.Text.Encoding]::UTF8)
+$noteLine = '- sql_review: demo.t | syntax OK | binding #{} | verdict pending DBA'
+# commit summary carrying a real note -> passes, and the label names the feature.
+# The fixture already holds several records, so the note must travel WITH the
+# commit (unbound+multi-record is exactly the refusal this step asserts later).
+[System.IO.File]::WriteAllText($diffPath, (@('diff --git a/Bill.sql b/Bill.sql', '--- a/Bill.sql', '+++ b/Bill.sql', '@@ -0,0 +1 @@', '+select * from t_order', 'diff --git a/.harness/changes/demo/summary.md b/.harness/changes/demo/summary.md', '--- a/.harness/changes/demo/summary.md', '+++ b/.harness/changes/demo/summary.md', '@@ -0,0 +1,2 @@', '+# demo', '+' + $noteLine) -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+$sumNoNote = ($sumAOrig -split "`r?`n" | Where-Object { $_ -notmatch '(?<![A-Za-z0-9_\-])sql_review:' }) -join "`r`n"
+[System.IO.File]::WriteAllText($sqlSummaryA, ($sumNoNote + "`r`n" + $noteLine + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+$bindOut = & powershell -NoProfile -ExecutionPolicy Bypass -File $gateScript -Root $proj -DiffFile $diffPath 2>&1 | Out-String
+$bindCode = $LASTEXITCODE
+Expect 'a commit-carried summary passes the SQL gate' $bindCode 0
+if ($bindCode -ne 0) { Write-Host $bindOut.TrimEnd() }
+if ($bindOut -match 'in this commit') { Write-Host 'ok: the note came from this commit' }
+else { Write-Host 'BAD: the commit-carried note was not reported as in-commit' -ForegroundColor Red; $fail++ }
+Remove-Item -LiteralPath $diffPath -Force -ErrorAction SilentlyContinue
+[System.IO.File]::WriteAllText($sqlSummaryA, $sumAOrig, (New-Object System.Text.UTF8Encoding($false)))
+
+# two records, no pointer, no HARNESS_TASK -> must refuse instead of guessing
+[System.IO.File]::WriteAllText($diffPath, (@('diff --git a/Hospital3104.sql b/Hospital3104.sql', '--- a/Hospital3104.sql', '+++ b/Hospital3104.sql', '@@ -0,0 +1 @@', '+select * from HIS4320.V_XX_SQTX_3104') -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+New-Item -ItemType Directory -Force -Path "$proj\.harness\changes\other-task" | Out-Null
+[System.IO.File]::WriteAllText("$proj\.harness\changes\other-task\summary.md", $sumAOrig, (New-Object System.Text.UTF8Encoding($false)))
+$ptrFile = Join-Path $proj '.git\harness-current-task'
+$ptrOrig = $null
+if (Test-Path -LiteralPath $ptrFile) { $ptrOrig = [System.IO.File]::ReadAllText($ptrFile, [System.Text.Encoding]::UTF8) }
+if (Test-Path -LiteralPath $ptrFile) { Remove-Item -LiteralPath $ptrFile -Force }
+Remove-Item Env:HARNESS_TASK -ErrorAction SilentlyContinue
+# The right record (demo) keeps a real note; the other one does not. A correct
+# binding then passes, and a random fallback would bind the EMPTY note and fail.
+$sumWithNote = ($sumAOrig -split "`r?`n" | Where-Object { $_ -notmatch '(?<![A-Za-z0-9_\-])sql_review:' }) -join "`r`n"
+$sumWithNote = $sumWithNote + "`r`n" + $noteLine + "`r`n"
+[System.IO.File]::WriteAllText("$proj\.harness\changes\demo\summary.md", $sumWithNote, (New-Object System.Text.UTF8Encoding($false)))
+[System.IO.File]::WriteAllText("$proj\.harness\changes\other-task\summary.md", ($sumAOrig -replace '(?m)(?<![A-Za-z0-9_\-])sql_review:[^\r\n]*', 'sql_review: TODO(not this task)'), (New-Object System.Text.UTF8Encoding($false)))
+$ambOut = & powershell -NoProfile -ExecutionPolicy Bypass -File $gateScript -Root $proj -DiffFile $diffPath 2>&1 | Out-String
+$ambCode = $LASTEXITCODE
+Expect 'two records with no pointer refuse the SQL commit' $ambCode 1
+if ($ambOut -match 'multiple change records exist and none is bound') {
+    Write-Host 'ok: the refusal names the unbound-records reason'
+} else { Write-Host 'BAD: the ambiguous case did not name the binding failure' -ForegroundColor Red; $fail++ }
+# HARNESS_TASK binds the right record even with several on disk
+$env:HARNESS_TASK = 'demo'
+$bindOut2 = & powershell -NoProfile -ExecutionPolicy Bypass -File $gateScript -Root $proj -DiffFile $diffPath 2>&1 | Out-String
+$bindCode2 = $LASTEXITCODE
+Remove-Item Env:HARNESS_TASK -ErrorAction SilentlyContinue
+Expect 'HARNESS_TASK binds the right record' $bindCode2 0
+if ($bindCode2 -ne 0) { Write-Host $bindOut2.TrimEnd() }
+# the task pointer binds too
+[System.IO.File]::WriteAllText($ptrFile, "demo`n", (New-Object System.Text.UTF8Encoding($false)))
+$bindOut3 = & powershell -NoProfile -ExecutionPolicy Bypass -File $gateScript -Root $proj -DiffFile $diffPath 2>&1 | Out-String
+$bindCode3 = $LASTEXITCODE
+Expect 'the task pointer binds the right record' $bindCode3 0
+if ($bindCode3 -ne 0) { Write-Host $bindOut3.TrimEnd() }
+if ($ptrOrig) { [System.IO.File]::WriteAllText($ptrFile, $ptrOrig, (New-Object System.Text.UTF8Encoding($false))) } else { Remove-Item -LiteralPath $ptrFile -Force -ErrorAction SilentlyContinue }
+Remove-Item -LiteralPath $diffPath -Force -ErrorAction SilentlyContinue
+[System.IO.File]::WriteAllText($sqlSummaryA, $sumAOrig, (New-Object System.Text.UTF8Encoding($false)))
+Remove-Item -LiteralPath "$proj\.harness\changes\other-task" -Recurse -Force -ErrorAction SilentlyContinue
+
+# The .py mirror must agree with the .ps1 on the same scenarios. CI is
+# windows-latest, so python covers the py side without a Linux runner.
+if (Get-Command python -ErrorAction SilentlyContinue) {
+    # rebuild the two-record state: demo carries the note, other-task is TODO
+    [System.IO.File]::WriteAllText($diffPath, (@('diff --git a/Hospital3104.sql b/Hospital3104.sql', '--- a/Hospital3104.sql', '+++ b/Hospital3104.sql', '@@ -0,0 +1 @@', '+select * from HIS4320.V_XX_SQTX_3104') -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    New-Item -ItemType Directory -Force -Path "$proj\.harness\changes\other-task" | Out-Null
+    [System.IO.File]::WriteAllText("$proj\.harness\changes\other-task\summary.md", ($sumAOrig -replace '(?m)(?<![A-Za-z0-9_\-])sql_review:[^\r\n]*', 'sql_review: TODO(not this task)'), (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllText("$proj\.harness\changes\demo\summary.md", $sumWithNote, (New-Object System.Text.UTF8Encoding($false)))
+    if (Test-Path -LiteralPath $ptrFile) { Remove-Item -LiteralPath $ptrFile -Force }
+    $pyOut = & python "$proj\scripts\sql-review-gate.py" --root $proj --diff-file $diffPath 2>&1 | Out-String
+    $pyCode = $LASTEXITCODE
+    Expect 'py: two records with no pointer refuse' $pyCode 1
+    if ($pyOut -match 'multiple change records exist and none is bound') { Write-Host 'ok: py names the unbound-records reason' }
+    else { Write-Host 'BAD: py refusal did not name the binding failure' -ForegroundColor Red; $fail++ }
+    $env:HARNESS_TASK = 'demo'
+    $pyOut2 = & python "$proj\scripts\sql-review-gate.py" --root $proj --diff-file $diffPath 2>&1 | Out-String
+    $pyCode2 = $LASTEXITCODE
+    Remove-Item Env:HARNESS_TASK -ErrorAction SilentlyContinue
+    Expect 'py: HARNESS_TASK binds the right record' $pyCode2 0
+    [System.IO.File]::WriteAllText($ptrFile, "demo`n", (New-Object System.Text.UTF8Encoding($false)))
+    $pyOut3 = & python "$proj\scripts\sql-review-gate.py" --root $proj --diff-file $diffPath 2>&1 | Out-String
+    $pyCode3 = $LASTEXITCODE
+    Expect 'py: the task pointer binds the right record' $pyCode3 0
+    if ($pyCode3 -ne 0) { Write-Host $pyOut3.TrimEnd() }
+    Remove-Item -LiteralPath $ptrFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $diffPath -Force -ErrorAction SilentlyContinue
+    [System.IO.File]::WriteAllText($sqlSummaryA, $sumAOrig, (New-Object System.Text.UTF8Encoding($false)))
+    Remove-Item -LiteralPath "$proj\.harness\changes\other-task" -Recurse -Force -ErrorAction SilentlyContinue
+} else {
+    Write-Host '[SKIP] python not available: the .py mirror scenarios were not exercised'
+}
+
 Step 'sqlGate=true: deleting only the rule blocks the empty-diff path'
 git -C $proj reset --hard HEAD -q
 git -C $proj rm -q .harness/rules/SQL-review.md

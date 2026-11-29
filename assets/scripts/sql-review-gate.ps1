@@ -8,9 +8,10 @@
   BINDING (the note does NOT have to travel with the commit)
     1) a summary.md inside this commit           <- most accurate
     2) HARNESS_TASK=<feature>                    <- explicit override
-    3) newest summary.md under .harness/changes  <- fallback; the path is printed
-    Missing field -> a TODO placeholder is appended automatically, but the commit
-    is still refused until the placeholder is replaced with a real result.
+    3) .git/harness-current-task                 <- the attribution pointer
+    4) the only summary.md under .harness/changes <- single-record projects
+    With several records and no explicit declaration the gate FAILs: picking a
+    random older review once let an unrelated summary pass a new hospital's SQL.
 
   SCOPE
     Only source extensions that carry SQL are inspected. The gate script itself and
@@ -133,7 +134,7 @@ if (Test-GitIgnored '.harness/changes/__probe__') {
     exit 1
 }
 
-# ---- candidates: this commit -> HARNESS_TASK -> newest on disk
+# ---- candidates: this commit -> HARNESS_TASK -> task pointer -> only record
 $candidates = New-Object System.Collections.Generic.List[string]
 $inCommit = @{}
 foreach ($f in $diff.Files) {
@@ -147,13 +148,36 @@ if ($env:HARNESS_TASK) {
     $escape = Join-Path $root (".harness\changes\{0}\summary.md" -f $env:HARNESS_TASK)
     if ((Test-Path -LiteralPath $escape) -and -not $candidates.Contains($escape)) { $candidates.Add($escape) }
 }
+# Same attribution order the pre-commit hook uses for source changes
+# (HARNESS_TASK -> .git/harness-current-task -> the only record directory).
+# The old "newest summary on disk" fallback bound ANY recent review to this
+# commit: a new hospital's SQL passed with another hospital's note.
+if ($candidates.Count -eq 0) {
+    $ptrRel = $null
+    try { $ptrRel = (& git -C $root rev-parse --git-path harness-current-task 2>$null | Select-Object -First 1) } catch { $ptrRel = $null }
+    if ($ptrRel) {
+        $ptrPath = ([string]$ptrRel).Trim()
+        if (-not [System.IO.Path]::IsPathRooted($ptrPath)) { $ptrPath = Join-Path $root $ptrPath }
+        if (Test-Path -LiteralPath $ptrPath) {
+            $taskName = ([System.IO.File]::ReadAllLines($ptrPath, [System.Text.Encoding]::UTF8) | Select-Object -First 1)
+            if ($taskName) {
+                $taskName = $taskName.Trim()
+                if ($taskName) {
+                    $ptrSummary = Join-Path $root (".harness\changes\{0}\summary.md" -f $taskName)
+                    if (Test-Path -LiteralPath $ptrSummary) { $candidates.Add($ptrSummary) }
+                }
+            }
+        }
+    }
+}
 if ($candidates.Count -eq 0) {
     $changes = Join-Path $root '.harness\changes'
     if (Test-Path -LiteralPath $changes) {
+        # Only an UNAMBIGUOUS record tree may answer for this commit. Two or more
+        # summaries without a pointer are a refusal, not a lookup.
         $all = Get-ChildItem -LiteralPath $changes -Recurse -Filter summary.md -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Directory.Name -ne '_template' } |
-            Sort-Object LastWriteTime -Descending
-        foreach ($s in $all) { $candidates.Add($s.FullName) }
+            Where-Object { $_.Directory.Name -ne '_template' }
+        if (@($all).Count -eq 1) { $candidates.Add($all[0].FullName) }
     }
 }
 
@@ -195,6 +219,24 @@ if ($note) {
 
 # ---- no usable note: append a placeholder once, then refuse
 if ($candidates.Count -eq 0) {
+    # Distinguish "no record at all" from "records exist but none is bound":
+    # the first needs a new summary, the second needs a declaration. Guessing
+    # between them sent the reader to build a file that already existed.
+    $changesDir = Join-Path $root '.harness\changes'
+    $recordCount = 0
+    if (Test-Path -LiteralPath $changesDir) {
+        $recordCount = @(Get-ChildItem -LiteralPath $changesDir -Recurse -Filter summary.md -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Directory.Name -ne '_template' }).Count
+    }
+    if ($recordCount -gt 1) {
+        Write-Host '[FAIL] SQL changed, but multiple change records exist and none is bound to this commit.'
+        Write-Host '       an older summary must never answer for new SQL (wrong-table reviews passed this way).'
+        Write-Host '       fix it with one of:'
+        Write-Host '         1) declare the task: HARNESS_TASK=<feature> (or write the feature into the commit message as Harness-Task: <feature>)'
+        Write-Host '         2) run scripts\harness-start.ps1 -Feature <feature> first (it writes .git/harness-current-task)'
+        Write-Host '         3) include the right summary.md in this commit'
+        exit 1
+    }
     Write-Host '[FAIL] SQL changed but no summary.md exists under .harness/changes/.'
     Write-Host '       create .harness/changes/<feature>/summary.md from the template, then fill:'
     Write-Host '       sql_review: <tables, estimated rows, access path / explain result>'

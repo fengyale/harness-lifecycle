@@ -277,6 +277,18 @@
       "why": "自检必须同时覆盖 sqlGate 三态和正向探针，不能只检查脚本是否存在。"
     },
     {
+      "id": "sqlGate-attribution-order",
+      "file": "assets/scripts/sql-review-gate.ps1",
+      "patterns": ["harness-current-task", "multiple change records exist and none is bound"],
+      "why": "SQL 门禁的评审绑定必须与源码归因同构（commit summary → HARNESS_TASK → 任务指针 → 唯一记录）；真实事故是「磁盘最新 summary」兜底把另一个医院的评审绑给了新 SQL 并放行，多记录不声明必须 FAIL。"
+    },
+    {
+      "id": "sqlGate-attribution-order-py",
+      "file": "assets/scripts/sql-review-gate.py",
+      "patterns": ["harness-current-task", "multiple change records exist and none is bound"],
+      "why": ".py 镜像必须与 .ps1 同一绑定顺序；只改一侧会让 macOS/Linux 主机退回错误兜底。"
+    },
+    {
       "id": "small-record",
       "file": "assets/.harness/changes/_small.md",
       "patterns": ["L1", "lesson"],

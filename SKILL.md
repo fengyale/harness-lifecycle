@@ -344,8 +344,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-git-hooks.ps
 **这是这套东西最常见的死法。**
 
 **SQL 评审门禁随 hook 一起安装**（`scripts/sql-review-gate.ps1` / `.py`）：diff 新增行含 SQL 时，要求
-`.harness/changes` 下有 `sql_review:` 结论（≥4 字符）。查找顺序：**本次提交携带的 summary → `HARNESS_TASK` →
-磁盘上最新的 summary**（第三条会打印实际用的路径）。**summary 不必随提交携带**；缺字段时自动追加一行
+`.harness/changes` 下有 `sql_review:` 结论（≥4 字符）。绑定顺序与源码归因同构：**本次提交携带的 summary → `HARNESS_TASK` →
+`.git/harness-current-task` → 唯一记录目录**；存在多条记录且都无法绑定时直接 FAIL（旧版"取磁盘最新 summary"兜底会把无关评审绑给新 SQL，已废弃）。
+**summary 不必随提交携带**；缺字段时自动追加一行
 `- sql_review: TODO(...)` 占位，但仍拒绝提交直到 TODO 被替换为真实结论（表 / 语法 / 结构 / 绑定 / 结果 / 计划 / 结论）。
 门禁只查结论是否存在，不校验结论真假；正确性四层由 `14-sql-review` 技能执行，**无法验证的层必须写“未验证 + 原因”，不能写“通过”**。
 只检 `.java/.sql/.xml/.kt/.py/.js/.ts/.vue/.cs`，排除门禁脚本自身与 `.md`；`select *` / `not in` / 前导 `%` 只提示。
