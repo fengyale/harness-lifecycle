@@ -174,12 +174,37 @@ if ($DiffFromStdin -or $DiffFile) {
 
 # In diff mode read the INDEX blob: hooks diff the index, so the working tree may
 # already differ (git add -p). Line numbers must match the index or they mislead.
+#
+# Capture git through .NET, never through the PowerShell pipeline. The pipeline
+# decodes native stdout with [Console]::OutputEncoding, which is GBK on a zh-CN
+# host when an IDE (not a UTF-8 terminal) starts the pre-commit hook. Chinese
+# text then turns to mojibake, so a rule that depends on a Chinese keyword (for
+# example R1's amount words) silently stops matching and the gate lets the
+# commit through. StandardOutputEncoding pins the decode to UTF-8, which is what
+# git writes to a blob.
+$gitExe = (Get-Command git -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (-not $gitExe) { $gitExe = 'git' }
+
 function Get-ScanText {
     param([string]$Rel, [string]$Full)
     if ($useIndex) {
         $gitRel = $Rel -replace '\\', '/'
-        $out = & git -C $rootPath show (":" + $gitRel) 2>$null
-        if ($LASTEXITCODE -eq 0) { return ($out -join "`n") }
+        try {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $gitExe
+            $psi.Arguments = '-C "' + $rootPath + '" show ":' + $gitRel + '"'
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $blob = $proc.StandardOutput.ReadToEnd()
+            $null = $proc.StandardError.ReadToEnd()
+            $proc.WaitForExit()
+            if ($proc.ExitCode -eq 0) { return $blob }
+        } catch {
+            # git missing or not startable: fall back to the working tree below
+        }
     }
     return [System.IO.File]::ReadAllText($Full)
 }

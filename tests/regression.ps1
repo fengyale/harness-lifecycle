@@ -708,6 +708,42 @@ if ($rlPart -notmatch '\[WARN\]') { Write-Host "PARTIAL LIST DID NOT PRINT [WARN
 if ($rlPart -notmatch 'missing\.java') { Write-Host "PARTIAL LIST DID NOT NAME THE SKIPPED PATH" -ForegroundColor Red; $script:fail++ }
 Remove-Item -LiteralPath "$proj\a.java", "$proj\b.java" -Force
 
+Step 'red-line-scan decodes the index blob as UTF-8 on a GBK console'
+# Regression: the blob used to be read with `& git show`, so the PowerShell
+# pipeline decoded it with [Console]::OutputEncoding. On a zh-CN host that is
+# GBK whenever an IDE (not a UTF-8 terminal) starts the pre-commit hook, so any
+# Chinese text turned to mojibake and a rule that depends on a Chinese keyword
+# (here R1's amount words) silently stopped matching: the violating commit
+# passed. The scanner must decode the blob as UTF-8 regardless of the console.
+$encBefore = [Console]::OutputEncoding
+$encSwitched = $false
+try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(936)
+    $encSwitched = $true
+} catch {
+    Write-Host ('SKIP: cannot switch console encoding: ' + $_.Exception.Message) -ForegroundColor Yellow
+}
+if ($encSwitched) {
+    try {
+        New-Item -ItemType Directory -Force -Path "$proj\src" | Out-Null
+        $feeLines = @('public class Fee {', '    private double 金额;', '}')
+        [System.IO.File]::WriteAllLines("$proj\src\Fee.java", $feeLines, (New-Object System.Text.UTF8Encoding($false)))
+        git -C $proj add src/Fee.java
+        $gbkDiff = Join-Path $proj 'gbk.diff'
+        $gbkDiffText = "diff --git a/src/Fee.java b/src/Fee.java`nnew file mode 100644`n--- /dev/null`n+++ b/src/Fee.java`n@@ -0,0 +1,3 @@`n"
+        [System.IO.File]::WriteAllText($gbkDiff, $gbkDiffText, (New-Object System.Text.UTF8Encoding($false)))
+        $gbkOut = Invoke-Harness "$proj\scripts\red-line-scan.ps1" @{ Root = $proj; DiffFile = $gbkDiff } | Out-String -Width 4096
+        if ($LASTEXITCODE -ne 1) { Write-Host "GBK CONSOLE: CHINESE-KEYWORD RULE MISSED (exit $LASTEXITCODE)" -ForegroundColor Red; $script:fail++ }
+        if ($gbkOut -notmatch 'Fee\.java:2') { Write-Host "GBK CONSOLE: VIOLATION IS NOT REPORTED AT LINE 2" -ForegroundColor Red; Write-Host $gbkOut; $script:fail++ }
+        if ($gbkOut -notmatch '金额') { Write-Host "GBK CONSOLE: SNIPPET LOST THE CHINESE TEXT" -ForegroundColor Red; Write-Host $gbkOut; $script:fail++ }
+    } finally {
+        [Console]::OutputEncoding = $encBefore
+        git -C $proj rm --cached -q src/Fee.java 2>$null
+        Remove-Item -LiteralPath "$proj\gbk.diff" -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath "$proj\src") { Remove-Item -LiteralPath "$proj\src" -Recurse -Force }
+    }
+}
+
 Step 'uninstall removes all three hooks'
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$proj\scripts\uninstall-harness.ps1" -Root $proj | Out-Null
 foreach ($h in @('pre-commit','post-commit','pre-merge-commit')) {
