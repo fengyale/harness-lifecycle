@@ -614,14 +614,22 @@ elseif ($ranCount -ne 1) { Write-Host "SHARED CHECK FILE RAN $ranCount TIME(S), 
 else { Write-Host 'ok: stage 10 runs a shared stage10 check exactly once' }
 # Runtime side 2: a stage10-mounted check that exits 1 must block stage 10, and
 # the promoted line's expect= must be surfaced so the fix task is concrete.
-$lp = Get-Content "$proj\.harness\lessons-promoted.txt" -Raw -Encoding UTF8
-$lp = $lp -replace '(?m)^dup-lesson ::([^\r\n]*)', 'dup-lesson ::$1 :: expect=.harness/rules/x.md#gate-all'
-Set-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value $lp.TrimEnd() -Encoding UTF8
+# Write the promoted file explicitly: the earlier rewrites are BOM/line-ending
+# sensitive, and this assertion is about stage 10 output, not about the rewrite.
+$promoted = @(
+    'dup-lesson :: check=scripts/check-dup.ps1::duplicate lesson blocked :: gate=stage10 :: expect=.harness/rules/x.md#gate-all',
+    'dup-lesson-two :: check=scripts/check-dup.ps1::same file as dup-lesson :: gate=stage10'
+) -join "`r`n"
+[System.IO.File]::WriteAllText("$proj\.harness\lessons-promoted.txt", ($promoted + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 Set-Content -LiteralPath "$proj\scripts\check-dup.ps1" -Value @('# lesson: dup-lesson', '# lesson: dup-lesson-two', '# fails-when: always red in this scenario', 'exit 1') -Encoding ASCII
-$out10 = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '10'; Feature = 'demo' } | Out-String
+$out10 = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '10'; Feature = 'demo' } | Out-String -Width 4096
 if ($LASTEXITCODE -ne 1) { Write-Host "STAGE 10 IGNORED A FAILING stage10-MOUNTED LESSON CHECK" -ForegroundColor Red; $script:fail++ }
 elseif ($out10 -notmatch 'lesson check failed') { Write-Host "STAGE 10 FAILED WITHOUT NAMING THE LESSON CHECK" -ForegroundColor Red; $script:fail++ }
-elseif ($out10 -notmatch 'expected \.harness/rules/x\.md') { Write-Host "STAGE 10 DID NOT PRINT THE EXPECTED SNIPPET" -ForegroundColor Red; $script:fail++ }
+elseif (($out10 -notmatch 'expected') -or ($out10 -notmatch 'x\.md#gate-all')) {
+    Write-Host "STAGE 10 DID NOT PRINT THE EXPECTED SNIPPET" -ForegroundColor Red
+    Write-Host $out10
+    $script:fail++
+}
 else { Write-Host 'ok: stage 10 runs stage10-mounted lesson checks and names the expectation' }
 # Restore the passing check and the single-lesson fixture so later steps stay green.
 Set-Content -LiteralPath "$proj\scripts\check-dup.ps1" -Value @('# lesson: dup-lesson', '# fails-when: a summary records the same lesson id twice and this suite must exit 1', 'exit 0') -Encoding ASCII

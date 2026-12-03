@@ -759,7 +759,7 @@
           <div class="loop-step"><strong>需求进来</strong><code>harness-plan</code> 匹配模块卡 / wiki / 技能 / 门禁</div>
           <div class="loop-step"><strong>编码之前</strong>读模块卡的「重点 / 难点 / 坑点 / 验证」</div>
           <div class="loop-step"><strong>任务收尾</strong>新增风险点追加到模块卡「坑点」，写日期 + E2 证据</div>
-          <div class="loop-step"><strong>保鲜</strong>卡片头部写 <code>- verified: YYYY-MM-DD</code>；模块被新任务触及而卡片更旧时，<code>metrics</code> 提示重读（只 WARN）</div>
+          <div class="loop-step"><strong>保鲜</strong>卡片头部写 <code>- verified: YYYY-MM-DD</code>；技能用 <code>- verified-hash:</code> 记录 E2 内容哈希，哈希不一致提示重读（老格式只 WARN，不再用 mtime 误判）</div>
           <div class="loop-step"><strong>下一次</strong>后续同模块任务自动读取，无需重复说明</div>
         </div>
         <pre><code># order（模块卡片）
@@ -841,8 +841,9 @@
                 <tr><td class="nowrap">排查（零代码）</td><td><code>harness-start.ps1 … -Investigation</code></td><td><code>flow: L1</code> + <code>record_kind: investigation</code>，三节内容不强制</td></tr>
                 <tr><td class="nowrap">需求 / 模块预判</td><td><code>scripts\harness-plan.ps1 -Requirement "…"</code></td><td>模块卡、必上技能、预计门禁、涉及表 / 接口（只读）</td></tr>
                 <tr><td class="nowrap">改动之后</td><td><code>scripts\suggest-flow.ps1</code></td><td>L0–L3 建议 + 预填 <code>flow</code> / <code>touched_modules</code>（只读）</td></tr>
-                <tr><td class="nowrap">阶段门</td><td><code>scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature &lt;name&gt;</code></td><td>编译 / 测试真跑；评审表、字段、阶段门逐项判定</td></tr>
-                <tr><td class="nowrap">收尾</td><td><code>scripts\stage-gate.ps1 -Stage 10 -Feature &lt;name&gt;</code></td><td>先跑 <code>metrics.ps1</code> 刷新 <code>lessons.md</code> / <code>reviews.md</code>，再跑 lesson 门禁</td></tr>
+                <tr><td class="nowrap">阶段门</td><td><code>scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature &lt;name&gt;</code></td><td>编译 / 测试真跑；单阶段只用于中途复核</td></tr>
+                <tr><td class="nowrap">收尾</td><td><code>scripts\stage-gate.ps1 -All -Feature &lt;name&gt;</code></td><td>按顺序重算全部适用阶段；单跑某个 <code>-Stage</code> 不算收尾</td></tr>
+                <tr><td class="nowrap">继续 / 中断恢复</td><td>再跑 <code>scripts\harness-start.ps1 -Feature &lt;name&gt;</code></td><td>只读摘要；默认只跑 Stage 1，<code>-ResumeFull</code> 才跑 <code>-All</code></td></tr>
                 <tr><td class="nowrap">看指标</td><td><code>scripts\metrics.ps1</code></td><td>四指标 + corrections / 技能加载 / lessons；无数据标 <code>n/a</code> / <code>unknown</code></td></tr>
                 <tr><td class="nowrap">升级</td><td><code>assets\upgrade\upgrade-harness.ps1 -Root &lt;项目&gt;</code></td><td>新包引导升级；<code>upgrade-report.ps1</code> 看 ACTIVE / MANUAL / MISSING</td></tr>
               </tbody>
@@ -902,13 +903,13 @@
               <tbody>
                 <tr>
                   <td>红线 R4：禁止 <code>@Autowired</code> 字段注入</td>
-                  <td><code>pre-commit</code> → <code>red-line-scan</code></td>
+                  <td><code>pre-commit</code> → <code>red-line-scan</code>；diff 模式自校验 <code>-U0</code> / <code>--cached</code></td>
                   <td>staged diff 出现 <code>@Autowired private</code></td>
                   <td><span class="badge badge--p0">FAIL</span> 提交被拒；改成构造器注入后 <span class="badge badge--ok">PASS</span></td>
                 </tr>
                 <tr>
                   <td>源码提交前必须有记录</td>
-                  <td><code>pre-commit</code> summary-order / <code>audit-order</code></td>
+                  <td><code>pre-commit</code> summary-order / <code>audit-order</code>（首次采用 SKIP、忽略 FAIL、盘上有但未入库 FAIL）</td>
                   <td>提交源码，但没有 <code>summary.md</code> 或 <code>_small.md</code> 行</td>
                   <td><span class="badge badge--p0">FAIL</span> 拒绝提交；L0 用 <code>HARNESS_ALLOW_NO_RECORD=1</code> 显式放行</td>
                 </tr>
@@ -1044,7 +1045,7 @@
         <div class="grid-2" style="margin-top:10px">
           <div class="card card--sage">
             <div class="title"><span class="dot"></span>阶段 10 自动刷新</div>
-            <div class="desc">从 1.31.25 起，<code>stage-gate -Stage 10</code> 先跑一次普通 <code>metrics.ps1</code> 刷新 <code>lessons.md</code> / <code>reviews.md</code>，再跑 <code>-LessonGate</code>。索引不再只能手动刷新。</div>
+            <div class="desc">从 1.31.25 起，<code>stage-gate -Stage 10</code>（以及收尾用的 <code>-All</code>）先跑一次普通 <code>metrics.ps1</code> 刷新 <code>lessons.md</code> / <code>reviews.md</code>，再跑 <code>-LessonGate</code>。索引不再只能手动刷新。</div>
           </div>
           <div class="card card--teal">
             <div class="title"><span class="dot"></span>四指标仍要主动看</div>

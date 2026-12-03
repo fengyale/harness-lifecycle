@@ -160,16 +160,16 @@
 | `.trae/agents/red-line-auditor.md` | 全库红线语义审计智能体：每周按熵管理周期表委派 |
 | `.harness/lessons.md` | 教训索引（`metrics.ps1` 自动刷新、团队共享）；写 `lesson_id` 前先查表 |
 | `.harness/reviews.md` | 评审发现索引（`metrics.ps1` 自动刷新、团队共享）；写 P0/P1 指纹前先查表，同一问题复用同一指纹 |
-| `.harness/lessons-promoted.txt` | 已晋升教训清单（团队共享）；**晋升必须带断言与挂载点**：`id :: check=路径::说明 :: gate=stage10/redline/skill`，检查脚本内要有 `# lesson: id` 与 `# fails-when: 什么改动会让它变红`；`gate=stage10` 的 check 在阶段门收尾时由包属 `stage-gate.ps1` 真实执行（无需改该脚本；同一文件多条教训只跑一次，检查接收 `-Root`），缺挂载点或挂载点无执行器（旧安装）由 `metrics.ps1 -LessonGate` 判 FAIL |
+| `.harness/lessons-promoted.txt` | 已晋升教训清单（团队共享）；**晋升必须带断言与挂载点**：`id :: check=路径::说明 :: gate=stage10/redline/skill :: expect=<file>#<片段>`，检查脚本内要有 `# lesson: id` 与 `# fails-when: 什么改动会让它变红`；`gate=stage10` 的 check 在阶段门收尾时由包属 `stage-gate.ps1` 真实执行（无需改该脚本；同一文件多条教训只跑一次，检查接收 `-Root`），缺挂载点或挂载点无执行器（旧安装）由 `metrics.ps1 -LessonGate` 判 FAIL；`expect=` 可选，失败时 stage 10 会打印“期望片段在哪个文件” |
 | `scripts/install-git-hooks.ps1` | 安装 git pre-commit 强制门禁（**真正的拦截点**，不是可选的编辑器 hook） |
-| `scripts/update-harness.ps1` | 升级：日常从**新包**跑 `assets\upgrade\upgrade-harness.ps1 -Root 项目根目录`（它调用新包的 `update-harness.ps1`，项目旧 updater 被绕过）；本文件是**被替换的机制文件**，`-PackagePath` 直调只用于 1.30.0 及更早的首次升级或兼容排查。`-Apply` 才执行；`-MergeSkills` 用新版通用段并保留项目绑定 |
-| `scripts/red-line-scan.ps1` | 红线扫描脚本（hooks 与 CI 共用） |
+| `scripts/update-harness.ps1` | 升级：日常从**新包**跑 `assets\upgrade\upgrade-harness.ps1 -Root 项目根目录`（它调用新包的 `update-harness.ps1`，项目旧 updater 被绕过）；本文件是**被替换的机制文件**，`-PackagePath` 直调只用于 1.30.0 及更早的首次升级或兼容排查。`-Apply` 才执行；`-MergeSkills` 用新版通用段并保留项目绑定；`-Apply` 还会把包内脚本 SHA256 写进 `.harness/.installed-version` 的 `baseline:` 行 |
+| `scripts/red-line-scan.ps1` | 红线扫描脚本（hooks 与 CI 共用）；diff 模式只判新增行，并自校验 `-U0` / `--cached`，用错直接 FAIL 并给重跑命令 |
 | `scripts/check-summary.ps1` | `summary.md` 校验：pre-commit 查档位 / 技能 / 模块 + 验收标准、影响面、任务拆分三节内容；阶段 10 查收尾字段 |
-| `scripts/audit-order.ps1` | CI 提交区间审计：源码提交前是否已有 summary；`[L0]` 豁免，合并提交跳过。记录目录被 `.gitignore` 忽略时直接 FAIL（不是静默跳过） |
+| `scripts/audit-order.ps1` | CI 提交区间审计：源码提交前是否已有 summary；`[L0]` 豁免，合并提交跳过。记录目录三态：首次采用 SKIP、被 `.gitignore` 忽略 FAIL、盘上有但 HEAD 没有 FAIL；纯本地 harness 用 `harnessTracked: false` 显式豁免（WARN） |
 | `scripts/sync-skills-index.ps1` | 技能清单单一真源：扫 `.harness/skills/` 生成索引表；加删技能后跑 `-Write`，`verify-harness` 的 `skills-index` 校验漂移 |
 | `scripts/suggest-flow.ps1` | 只读定档建议：按当前 diff 估 L0–L3，输出可直接粘贴的 `flow:` / `touched_modules:` 与变更清单草稿；开发期先跑 |
 | `scripts/harness-plan.ps1` | 只读上下文包：按需求输出相关模块卡、必上技能、预计门禁、涉及表/接口与档位提示；需求进来先跑 |
-| `scripts/verify-harness.ps1` / `verify-grounding.ps1` | 结构与接地自检；已填项目里目录树占位、rules/wiki 残留尖括号占位、技能 project 块为空都会 FAIL |
+| `scripts/verify-harness.ps1` / `verify-grounding.ps1` | 结构与接地自检；已填项目里目录树占位、rules/wiki 残留尖括号占位、技能 project 块为空都会 FAIL；`verify-grounding` 用 `- verified-hash:` 内容哈希判 stale，老格式只 WARN；`verify-harness` 对脚本基线漂移只 WARN |
 
 > 非 TRAE 平台把 `.trae/agents/` 换成探测到的目录（Claude 为 `.claude/agents/`）；两者都没有时按清单模式手工评审，不要假装子智能体存在。
 > 平台侧的 `.trae/hooks.json` 是可选的快速反馈（默认空壳），只有你手工配置后才存在，**不在本索引里**。
@@ -182,7 +182,7 @@
 - **超限例外**：跨模块改造、数据迁移、上线评审可多读，在 `summary.md` 写一行「额外读取：… ｜ 原因：…」。
 - **单次变更量 ≤ 文件总量的 40%**，超过必须拆分；每次改完必须过上面的"必跑命令"。多智能体并行时，读代码可并行，**编译 / 测试 / 迁移一次只跑一个**，避免共享 target 与 fixture 互相污染
 - **先定档再落盘**：L0（纯文档 / 注释 / 格式 / typo，不改行为）不建记录；L1（单文件、diff ≤30 行、不碰公共层 / DB / 配置 / 接口）只在 `.harness/changes/_small.md` 追加一行，**提交时 pre-commit 按实际 diff 核对，超过 1 文件或 30 行会被拒绝**；L2/L3 先复制 `.harness/changes/_template/summary.md` 到 `.harness/changes/` 下的特性目录（目录名即特性名），运行 `check-summary.ps1 -Feature 特性名 -Stage initial` 通过后**单独提交一次**（只含 `.harness/` 下文件），再改代码——pre-commit 会拒绝「新增 summary + `.harness/` 之外的改动」同一个提交，因为 git 只能看提交顺序、看不到编辑顺序。`/plan` 模式的计划必须写进对应记录，不能只留在工具的计划面板。只读排查用 `scripts\harness-start.ps1 -Investigation`（`flow: L1` + `record_kind: investigation`），验收 / 影响 / 任务三节不强制。
-- **必上技能**：收到需求先跑 `scripts\harness-start.ps1 -Feature 特性名 -Requirement "需求原文"`（内含 `harness-plan` 与 `stage-gate.ps1 -Stage 1`），再加载 `request-analysis`；**动代码前把 `DECLARE` 行贴进回复**（出现 `[HINT]` 说明记录缺失，先补记录），再加载 `coding-skill`；合并前加载 `expert-reviewer`，平台装了 `code-reviewer` 子智能体时**优先委派它**做独立评审。改动后先跑 `scripts\suggest-flow.ps1`，用它的 `flow:` / `touched_modules:` 填记录，再按档位走流程
+- **必上技能**：收到需求先跑 `scripts\harness-start.ps1 -Feature 特性名 -Requirement "需求原文"`（内含 `harness-plan` 与 `stage-gate.ps1 -Stage 1`），再加载 `request-analysis`；**动代码前把 `DECLARE` 行贴进回复**（出现 `[HINT]` 说明记录缺失，先补记录），再加载 `coding-skill`；合并前加载 `expert-reviewer`，平台装了 `code-reviewer` 子智能体时**优先委派它**做独立评审。改动后先跑 `scripts\suggest-flow.ps1`，用它的 `flow:` / `touched_modules:` 填记录，再按档位走流程。同一特性再次运行 `harness-start` 只打印只读恢复摘要：默认只跑 Stage 1，需要完整 `-All` 结果加 `-ResumeFull`；plan 预填的模块记 `touched_modules_source: plan`，确认后改 `manual`
 - **涉及 SQL 必评审**：新增/修改 SQL、加索引、改分页或批量写入时，**已装 `sql-review` 就必须加载它**并按步骤评估；未装时按 `.harness/rules/SQL评审规范.md` 手工评审。两种情况都要写 `sql_review:`，含正确性四层（语法 / 结构 / 绑定 / 结果）与执行计划结论；**四层里有「未验证」时结论不得写「通过」**，结论为「通过 / 已改写」时必须引用 `.harness/changes/` 下本特性 `sql-review/` 里真实存在的证据文件（EXPLAIN 或结果摘要），只写通过不引用路径会在阶段 10 FAIL；引用的证据路径必须真实存在；stage-gate 阶段 10 校验（**涉及 SQL 的改动合并前就要跑**），缺则不能收尾
 - **禁止在未加载对应技能时凭印象编码**——先查 `.harness/skills/README.md`；清单里没有的技能按“技能缺失”处理并说明
 - **任务摘要必须可判定**：L2/L3 的 `summary.md` 由 `scripts/check-summary.ps1` 校验；**pre-commit 查档位 / 加载技能 / 触及模块，外加验收标准、影响面（或技术变更清单）、任务拆分的真实内容**（模板占位符算未填）；`corrections` / `impl_corrections` / `lesson_id` / `sql_review` / `delivery_status` / `linked_records` 由 `stage-gate` 阶段 10 查——它们做完才知道，`delivery_status` 为 `已部署` 时还要求部署记录有真实一行；`linked_records` 有跨仓时写 `repo:path` 或 URL，无跨仓写 `-`，整行缺失视为单仓（不算未完成），但占位符会 FAIL。L1 的 `_small.md` 行由 `metrics.ps1` 解析，字段不全或写坏会报 malformed，且 pre-commit 会按实际 diff 核对 L1 声明（>1 文件或 >30 行直接拒绝）。**缺字段或留占位符 = 任务未完成**

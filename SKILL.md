@@ -273,7 +273,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\probe-stack.ps1
 
 2. **这个项目该启用哪些技能？** 按 `references/落地策略.md` 的默认启用集：
    - **必上 3 个**：`request-analysis`、`coding-skill`、`expert-reviewer`
-   - **开工第一条命令**：L2/L3 先跑 `scripts\harness-start.ps1 -Feature 特性名 -Requirement "需求原文"`；它没有通过 Stage 1，不得 Edit/Write 源码。用户说「开始做」不等于跳过这一步。
+   - **开工第一条命令**：L2/L3 先跑 `scripts\harness-start.ps1 -Feature 特性名 -Requirement "需求原文"`；它没有通过 Stage 1，不得 Edit/Write 源码。用户说「开始做」不等于跳过这一步。同一特性再次运行只打印只读恢复摘要（默认只跑 Stage 1；需要完整 `-All` 结果加 `-ResumeFull`）。
    - **每次调用技能后**：跑 `scripts\record-skill.ps1 -Skill <技能名>` 记一条证据；`check-summary` 会拿它和 summary 的 `loaded_skills` 交叉核对（无记录只 WARN）。这是结构化申报，不是模型调用遥测。
    - **按需 1–2 个**：从 `biz-dev/` 挑这个项目**最高频**的专题
    - **其余先不建**——技能清单每轮占上下文。同一条纠正出现第 2 次，再加一个。
@@ -314,7 +314,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\probe-stack.ps1
   **代码落地后逐条升级为 E1/E2**。非新项目模式下出现 E0，`verify-grounding.ps1` 直接判 FAIL
 
 > **多模块项目**：`AGENTS.md` 必跑命令表可选「模块」列——`| 用途 | 模块 | 命令 |`，`*` 是任何模块都适用的默认行；
-> `stage-gate` 阶段 3/5/7/8 按 `summary.md` 的 `touched_modules` 取并集，逐个模块跑对应编译 / 测试。缺模块行且无 `*` 行 → FAIL；无可执行测试命令时必须在 summary.md 写 `test_skip_reason`，阶段 5/7 才降为 WARN，否则仍 FAIL；
+> `stage-gate` 阶段 3/5/7/8 按 `summary.md` 的 `touched_modules` 取并集，逐个模块跑对应编译 / 测试。缺模块行且无 `*` 行 → FAIL；无可执行测试命令时必须在 summary.md 写 `test_skip_reason`，阶段 5/7 才降为 WARN，否则仍 FAIL；`harness-start` 从 plan 预填时写 `touched_modules_source: plan`，此时缺模块命令只 WARN，确认模块后改成 `manual`；
 > 模块级测试命令失败时，若 `test_skip_reason` **点名该模块**（如「other 模块基础设施挂了，与本特性无关」），阶段 5 也降为 WARN——只豁免「touched 模块自己声明的 test 命令」的失败，整树命令失败不可豁免；无原因仍 FAIL；
 > 只有单条命令、没有模块列的旧表只 WARN。
 
@@ -373,7 +373,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stage-gate.ps1 -Stag
 ```
 
 - 阶段定义与项目十阶段一致（1 需求 / 2 方案 / 3 编码 / 4 静态检查 / 5 测试 / 6 评审 / 7 合并 / 8 部署 / 9 验证 / 10 沉淀）
-- `red-lines` 判据读 `.harness\metrics\gate.jsonl` 的最近一次扫描，**不跑全量扫描**（存量违规会让门永远 BLOCKED）
+- `red-lines` 判据：有暂存改动时**自扫本次 staged diff**（只判新增行）；工作区干净才回落 `.harness\metrics\gate.jsonl` 的最近一次扫描，缺记录只 WARN。失败 Detail 会带 scan mode / added lines / rerun，直接照做即可。
 - AUTO 条件机器判定；编译 / 测试判据会**真跑 `AGENTS.md` 必跑命令表里的那条命令**（行内仍是占位符或写了「待实测 / 不适用」→ `[SKIP]`，不阻断；**整行缺失 → BLOCKED**）；HUMAN 条件只报告、不阻塞；无状态，从盘上重算
 - `Gate result: BLOCKED` 时 exit 1；**L2 / L3 合并前跑 Stage 7**
 - **真正的自动门禁是 pre-commit 红线扫描 + SQL 评审**（第 4 步装的）；阶段门是交付前的自查
@@ -397,7 +397,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stage-gate.ps1 -Stag
 
 - **需求进来**：`scripts\harness-plan.ps1 -Requirement "需求原文"` 出上下文包（相关模块卡 / 必上技能 / 预计门禁 / 涉及表与接口）；`harness-start` 会自动调用它
 - **改动完成**：`scripts\suggest-flow.ps1` 按实际 diff 定档，直接给出可粘贴的 `flow:` / `touched_modules:`；默认按 `.git/harness-current-task` 过滤，也可显式 `-Feature <名>`
-- **收尾**：`scripts\stage-gate.ps1 -Stage 10`（1.31.25 起先刷新 `.harness/lessons.md` / `reviews.md` 索引，再跑 lesson 门禁）
+- **收尾**：`scripts\stage-gate.ps1 -All -Feature <name>`（单跑 `-Stage 10` 不算收尾；`-All` 先刷新 `.harness/lessons.md` / `reviews.md` 索引，再跑 lesson 门禁）
 - **复盘 / 删技能**：`scripts\metrics.ps1 -Days 28`（四指标：一次通过率 / 门禁往返 / lead time / 复用率；无数据标 `n/a` / `unknown`，`-SelfTest` 自检）
 
 > 评审结论写进 `summary.md`「评审结论」的固定 7 列表（严重度 / 范围 / 状态 / 指纹 / 问题 / 证据 / 处置）；P0 必须 `已修`，P1 必须有处置，P0/P1 的指纹先查 `.harness/reviews.md` 复用。
@@ -443,7 +443,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File <新包>\assets\upgrade\upgr
 更新边界：
 
 - `scripts\*.ps1` / `*.py`（机制）：替换，旧文件先备份到 `.harness\upgrade\<时间戳>\`
-- `scripts\*.json`（项目配置）：**不覆盖**；`harness-required.json` 只自动合并已知键（`required` / `requiredAnyOf` / `sqlGate` / `sqlReview` / `summaryContent` / `summaryLegacy` / `recordsTracked` / `requireTaskStart`），其余键保留并在 dry-run 里点名"by hand"；`-NoMergeKnown` 退回只打印差异。`groundingStrict` 是迁移默认值：新装 `true`，升级固定写 `false`（等存量技能补上锚点后再手动打开）。`requireTaskStart` 新装与升级都写 `true`（含说明键）；确需关闭的由项目自己改成 `false` 并说明原因。`summaryContent` 的 `acceptance` / `impact` / `tasks` 三个数组升级时取并集：包内重命名的默认章节会补进老项目，项目自定义别名保留；其余子键不自动补（仅整个块缺失时才复制包内整块）
+- `scripts\*.json`（项目配置）：**不覆盖**；`harness-required.json` 只自动合并已知键（`required` / `requiredAnyOf` / `sqlGate` / `sqlReview` / `summaryContent` / `summaryLegacy` / `recordsTracked` / `harnessTracked` / `requireTaskStart`），其余键保留并在 dry-run 里点名"by hand"；`-NoMergeKnown` 退回只打印差异。`groundingStrict` 是迁移默认值：新装 `true`，升级固定写 `false`（等存量技能补上锚点后再手动打开）。`requireTaskStart` 新装与升级都写 `true`（含说明键）；确需关闭的由项目自己改成 `false` 并说明原因。`summaryContent` 的 `acceptance` / `impact` / `tasks` 三个数组升级时取并集：包内重命名的默认章节会补进老项目，项目自定义别名保留；其余子键不自动补（仅整个块缺失时才复制包内整块）
 - `.harness\rules|wiki|modules`：只补缺失文件；有差异的项目文件标 MANUAL（红线汇总只替换 R5/R6 的脚本检查格，规则名和其余内容保留；`开发流程规范.md` 的 `flow-start-command` 标记块在项目已有时原地替换，缺失时只标 MANUAL，**不自动插入**）
 - `.harness\skills`：README 是项目索引，有差异只标 MANUAL；**已装技能正文**默认标 MANUAL；`-MergeSkills` 以新模板为骨架，只把 `harness:project` 区块换回项目自己的（frontmatter 保留，项目独有区块追加），**按 frontmatter `name` 匹配**，项目改过目录名也能找到（`04-sql-review` ↔ 模板 `14-sql-review`），无法定位或仍有 slot 时 PENDING，都不写盘（合并后行数不设上限）；frontmatter 只有一处例外：1.31.8 前 `description` 里那句「需求已明确…」会被读成可以跳过 `request-analysis` 和 summary，命中即换成新版 description 并在明细里点名；`-UpdateSkills` 只替换仍含 `slot:` 的未编译副本；`-ForceSkills` 强制覆盖（会把技能重置为骨架，需重新编译后再跑 `verify-harness.ps1`，重置步骤用 `-SkipVerify`）；未安装的模板技能不会补装
 - `AGENTS.md`、平台 agents：`AGENTS.md` 只自动合并已知框架行（扫描命令、R5/R6、summary 分工、SQL 评审、lesson_id、源码归因），`start-command` 标记块缺失时插入到标题后、存在时原地替换（旧的无标记副本会被换掉，不重复），其余行保留；平台 agents 只报告差异
@@ -451,7 +451,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File <新包>\assets\upgrade\upgr
 - `.gitignore` 只追加缺的 `.harness/metrics/` 与 `.harness/upgrade/` 两行，不重写用户文件
 - **git hook 默认重装**（旧 hook 备份为 `.bak-harness`），修好早于 summary-order guard 的 gate 行；`-SkipHooks` 保留旧 hook，此时 `verify-harness` 的 gate 行会继续失败
 - 验证通过后**默认删除** `.harness\upgrade\<时间戳>` 备份，审计写进 `.harness\.installed-version`；需要回滚点加 `-KeepBackup`，清理旧备份加 `-PruneBackups`
-- 首次安装会写 `.harness\.installed-version`；老项目没有也能升级，脚本会从技能目录的 `VERSION` 推断旧版本
+- 首次安装会写 `.harness\.installed-version`；老项目没有也能升级，脚本会从技能目录的 `VERSION` 推断旧版本。`-Apply` 还会为 `scripts\*.ps1` / `*.py` 写 `baseline:` SHA256 行，`verify-harness` 用它把“就地改过脚本”报成 WARN（升级会覆盖并备份，不是门禁）
 
 升级后先跑阶段 3/5/7/10：新的编译/测试判据会真跑 `AGENTS.md` 的命令。缺行 BLOCKED、占位 SKIP，这是机制在生效，不是回归。再跑一次 `scripts\verify-harness.ps1 -UpgradeReport`，按报告逐条处理仍为 MANUAL / PENDING 的文件与块。
 

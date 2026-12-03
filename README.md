@@ -111,7 +111,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-git-hooks.ps
 
 三个 hook：
 
-- `pre-commit`：红线扫描（只查新增行）、SQL 评审、summary 字段与验收标准/影响面/任务拆分三节内容、L1 声明核对；
+- `pre-commit`：红线扫描（只查新增行；diff 模式自带 `-U0` / `--cached` 校验，用错直接 FAIL 并给重跑命令）、SQL 评审、summary 字段与验收标准/影响面/任务拆分三节内容、L1 声明核对；
 - `post-commit`：记录本次提交是否被门禁覆盖，用于计算绕过率；
 - `pre-merge-commit`：合并提交同样经过门禁。
 
@@ -199,7 +199,7 @@ scripts/                     探测、扫描、阶段门、字段校验、度量
 
 ### 模块卡也会保鲜
 
-技能有 stale 检查（锚点文件比 `- verified:` 日期新 → 提醒重读），模块卡走同构机制：卡片头部写一行 `- verified: YYYY-MM-DD`，`metrics.ps1` 交叉核对 `touched_modules`——模块在本窗口被任务触及、而卡片最后更新早于最早触及时间时，verdict 点名「重读代码、更新卡片、或确认仍成立」。触及不等于过期（可能只是改了实现没改坑点），所以只 WARN 不拦流程。代码大改的窗口（≥20 commits）还会追加一次 `consistency-verifier`（wiki / 模块卡 vs 代码漂移核对）的委派提示——引导层触发不再只靠人记得每月体检。
+技能有 stale 检查（E2 锚点文件内容哈希与技能里的 `- verified-hash:` 不一致 → 提醒重读；老格式没有 hash 只 WARN，不再用 mtime 误判），模块卡走同构机制：卡片头部写一行 `- verified: YYYY-MM-DD`，`metrics.ps1` 交叉核对 `touched_modules`——模块在本窗口被任务触及、而卡片最后更新早于最早触及时间时，verdict 点名「重读代码、更新卡片、或确认仍成立」。触及不等于过期（可能只是改了实现没改坑点），所以只 WARN 不拦流程。代码大改的窗口（≥20 commits）还会追加一次 `consistency-verifier`（wiki / 模块卡 vs 代码漂移核对）的委派提示——引导层触发不再只靠人记得每月体检。
 
 ## 开工一条命令
 
@@ -210,7 +210,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
   -Feature order-export -Requirement "导出订单到 Excel"
 ```
 
-一条命令做完四件事：打印 `harness-plan` 的上下文包（相关模块卡、必上技能、预计门禁、涉及表 / 接口）、按模板建 `summary.md` 骨架并预填 `flow` / `touched_modules`、跑 `stage-gate.ps1 -Stage 1`、通过后写 `.git/harness-task-started`。Stage 1 不过就不写 marker、退出码非 0，此时不得 Edit/Write 源码。
+一条命令做完四件事：打印 `harness-plan` 的上下文包（相关模块卡、必上技能、预计门禁、涉及表 / 接口）、按模板建 `summary.md` 骨架并预填 `flow` / `touched_modules`、跑 `stage-gate.ps1 -Stage 1`、通过后写 `.git/harness-task-started`。Stage 1 不过就不写 marker、退出码非 0，此时不得 Edit/Write 源码。同一特性再次运行不会覆盖记录，只打印只读进度摘要；默认只跑 `-Stage 1`，需要完整结果加 `-ResumeFull` 才跑 `-All`（`-All` 会真跑编译 / 测试）。
 
 | 参数 | 用途 |
 | --- | --- |
@@ -243,8 +243,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 | 开工 | `scripts\harness-start.ps1 -Feature <name> -Requirement "<需求原文>"` | L2/L3 的第一条命令；pre-commit 对 summary 提交强制校验 marker |
 | 需求 / 模块 / 门禁预判 | `scripts\harness-plan.ps1 -Requirement "..."` | `harness-start` 内部会跑；也可单独跑，只读 |
 | 改动之后 | `scripts\suggest-flow.ps1 [-Feature <名>]` | 按真实 diff 给 L0–L3，并预填 `flow:` / `touched_modules:`；默认按当前特性过滤，避免整仓未提交改动干扰 |
-| 阶段门 | `scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature <name>` | 编译 / 测试判据真跑 `AGENTS.md` 的命令 |
-| 收尾 | `scripts\stage-gate.ps1 -Stage 10 -Feature <name>` | 先跑一次 `metrics.ps1` 刷新 `lessons.md` / `reviews.md`，再跑 lesson 门禁（1.31.25 起） |
+| 阶段门 | `scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature <name>` | 编译 / 测试判据真跑 `AGENTS.md` 的命令；单阶段只用于中途复核 |
+| 收尾 | `scripts\stage-gate.ps1 -All -Feature <name>` | 按顺序重算全部适用阶段；单跑某个 `-Stage` 不算收尾 |
+| 继续 / 中断恢复 | 再跑一次 `scripts\harness-start.ps1 -Feature <name>` | 只读摘要；默认只跑 Stage 1，`-ResumeFull` 才跑 `-All` |
 | 看指标 | `scripts\metrics.ps1` | 四个代理指标；无数据标 `n/a` / `unknown` |
 | 升级 | `assets\upgrade\upgrade-harness.ps1 -Root <项目>`；`scripts\upgrade-report.ps1 -Root <项目>` | 见「升级已有项目」 |
 | 结构自检 | `scripts\verify-harness.ps1`；`scripts\verify-grounding.ps1` | 全绿只代表结构正确 |
@@ -357,7 +358,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 - **pwsh 7、macOS、Linux**：按 5.1 兼容语法编写，门禁层可跨 OS，体检层尚未逐一验证。详见 [平台适配](references/平台适配.md)。
 - **平台发现**：TRAE `.trae/skills`、Claude Code `.claude/skills`、Codex `.agents/skills`、CodeBuddy `.codebuddy/skills` 各自建入口；一台设备有多个平台时，只建当前平台，其余列出来并给 `setup-links.ps1 -Dest` 命令，不代建（junction 不入库）。子代理：TRAE `.trae/agents`、Claude `.claude/agents`、CodeBuddy `.codebuddy/agents` 可直接复用 Markdown；Codex 用 `.codex/agents/*.toml`，需按 TOML 重写。
 - **语言探测**：`probe-stack` 识别 Java/Kotlin（Maven/Gradle）、Go、JavaScript/TypeScript、Python 与 C#（`.sln`/`.csproj`，含 EF Core、Redis、MassTransit/Kafka/RabbitMQ 与 `*Tests.cs`）；其它语言、嵌套解决方案（如 `src/App.sln`）按 `unknown` 处理，技术栈与命令需手工补进 `AGENTS.md`。
-- **已知取舍**：红线扫描只覆盖新增行，存量违规不阻塞提交；新项目 E0 在代码落地后只报 WARN 要求升级，不会自动阻止合并，第一个真实任务必须把它换成 E1/E2。
+- **已知取舍**：红线扫描只覆盖新增行，存量违规不阻塞提交；diff 模式会校验 `-U0` 与 `--cached`，用错模式不判违规，直接报错并给正确命令。新项目 E0 在代码落地后只报 WARN 要求升级，不会自动阻止合并，第一个真实任务必须把它换成 E1/E2。
 
 ## 参与贡献
 

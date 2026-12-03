@@ -110,7 +110,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-git-hooks.ps
 
 Three hooks:
 
-- `pre-commit`: red-line scan (new lines only), SQL review, summary fields plus the acceptance / impact / task sections, and the L1 claim check;
+- `pre-commit`: red-line scan (new lines only; the diff mode validates `-U0` / `--cached` and fails with the exact rerun command when used wrong), SQL review, summary fields plus the acceptance / impact / task sections, and the L1 claim check;
 - `post-commit`: records whether the commit was covered by the gate, used for the bypass rate;
 - `pre-merge-commit`: merge commits go through the same gate.
 
@@ -198,7 +198,7 @@ A single-module project keeps one row per command; do not hide every module behi
 
 ### Module cards stay fresh too
 
-Skills have the stale check (an anchor file newer than `- verified:` asks for a re-read); module cards use the same shape. Put `- verified: YYYY-MM-DD` in the card header, and `metrics.ps1` cross-references `touched_modules`: when the module was touched in the window but the card was last written before that first touch, the verdict names the card for a re-read. A touch does not prove staleness (an implementation change may not affect what the card records), so it is a WARN, never a blocker. A busy window (>=20 commits) also adds one nudge to run `consistency-verifier` (wiki / module cards vs code drift) — guidance-level triggers no longer depend on someone remembering the monthly checkup.
+Skills have the stale check (the content hash of the E2 targets differs from `- verified-hash:`; an old skill without a hash only WARNs, so checkout mtimes no longer cause false stale alerts); module cards use the same shape. Put `- verified: YYYY-MM-DD` in the card header, and `metrics.ps1` cross-references `touched_modules`: when the module was touched in the window but the card was last written before that first touch, the verdict names the card for a re-read. A touch does not prove staleness (an implementation change may not affect what the card records), so it is a WARN, never a blocker. A busy window (>=20 commits) also adds one nudge to run `consistency-verifier` (wiki / module cards vs code drift) — guidance-level triggers no longer depend on someone remembering the monthly checkup.
 
 ## Starting a task with one command
 
@@ -209,7 +209,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
   -Feature order-export -Requirement "export orders to excel"
 ```
 
-One command does four things: prints the `harness-plan` context pack (module cards, mandatory skills, expected gates, tables / interfaces), creates the `summary.md` skeleton from the template with `flow` / `touched_modules` pre-filled, runs `stage-gate.ps1 -Stage 1`, and writes `.git/harness-task-started` on success. A failed Stage 1 writes no marker and exits non-zero — do not Edit/Write source code in that state.
+One command does four things: prints the `harness-plan` context pack (module cards, mandatory skills, expected gates, tables / interfaces), creates the `summary.md` skeleton from the template with `flow` / `touched_modules` pre-filled, runs `stage-gate.ps1 -Stage 1`, and writes `.git/harness-task-started` on success. A failed Stage 1 writes no marker and exits non-zero — do not Edit/Write source code in that state. A second run for the same feature never overwrites the record; it prints a read-only resume summary, runs only Stage 1 by default, and runs `-All` only with `-ResumeFull` (which may compile / test).
 
 | Flag | Purpose |
 | --- | --- |
@@ -242,8 +242,9 @@ Old `summary.md` files predate fields such as `lesson_id` / `sql_review` / `deli
 | Start | `scripts\harness-start.ps1 -Feature <name> -Requirement "<raw request>"` | first command for L2/L3; pre-commit enforces the marker for summary commits |
 | Requirement / modules / gates | `scripts\harness-plan.ps1 -Requirement "..."` | runs inside `harness-start`; can also run alone, read-only |
 | After the change | `scripts\suggest-flow.ps1` | L0–L3 from the real diff, pre-fills `flow:` / `touched_modules:` |
-| Stage gate | `scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature <name>` | compile / test criteria really run the `AGENTS.md` commands |
-| Wrap-up | `scripts\stage-gate.ps1 -Stage 10 -Feature <name>` | runs `metrics.ps1` once to refresh `lessons.md` / `reviews.md`, then the lesson gate (since 1.31.25) |
+| Stage gate | `scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature <name>` | compile / test criteria really run the `AGENTS.md` commands; a single stage is for mid-task checks |
+| Wrap-up | `scripts\stage-gate.ps1 -All -Feature <name>` | recomputes every applicable stage in order; a single `-Stage` is not a close-out |
+| Resume | run `scripts\harness-start.ps1 -Feature <name>` again | read-only summary; only Stage 1 by default, `-All` with `-ResumeFull` |
 | Metrics | `scripts\metrics.ps1` | four proxies; `n/a` / `unknown` when there is no data |
 | Upgrade | `assets\upgrade\upgrade-harness.ps1 -Root <project>`; `scripts\upgrade-report.ps1 -Root <project>` | see "Upgrade an existing install" |
 | Structure check | `scripts\verify-harness.ps1`; `scripts\verify-grounding.ps1` | all green only means the structure is right |
@@ -355,7 +356,7 @@ A template pack assumes you know what you need and hands you a set of files. Thi
 - **Windows + Windows PowerShell 5.1**: the primary supported path; scripts and tests are validated here.
 - **pwsh 7, macOS, Linux**: written for 5.1-compatible syntax; the gate layer runs across OSes, the inspection layer has not been verified per platform. See [platform adapters](references/平台适配.md).
 - **Platform discovery**: TRAE `.trae/skills`, Claude Code `.claude/skills`, Codex `.agents/skills`, CodeBuddy `.codebuddy/skills` each get their own entry; when one machine runs several platforms, only the current one is created — the rest are listed with a `setup-links.ps1 -Dest` command instead of being created for you (junctions do not travel with git). Subagents: TRAE `.trae/agents`, Claude `.claude/agents` and CodeBuddy `.codebuddy/agents` reuse the Markdown files directly; Codex uses `.codex/agents/*.toml` and needs a TOML rewrite.
-- **Known trade-offs**: the red-line scan covers new lines only, so legacy violations do not block commits; a new project's E0 anchors only emit a WARN after code lands and do not block merges—the first real task must upgrade them to E1/E2.
+- **Known trade-offs**: the red-line scan covers new lines only, so legacy violations do not block commits; the diff mode validates `-U0` / `--cached` and fails with the correct command instead of blaming existing lines. A new project's E0 anchors only emit a WARN after code lands and do not block merges—the first real task must upgrade them to E1/E2.
 - **Language detection**: `probe-stack` recognises Java/Kotlin (Maven/Gradle), Go, JavaScript/TypeScript, Python and C# (`.sln`/`.csproj`, including EF Core, Redis, MassTransit/Kafka/RabbitMQ and `*Tests.cs`); other languages and nested solutions (e.g. `src/App.sln`) stay `unknown` and need the stack and commands filled into `AGENTS.md` by hand.
 
 ## Contributing
