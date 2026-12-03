@@ -1,7 +1,12 @@
-HARNESS-LIFECYCLE VERSION 1.36.0
+HARNESS-LIFECYCLE VERSION 1.36.1
 
 changelog
 ---------
+1.36.1  (修复红线扫描在 8.3 短名下的静默放行)
+- red-line-scan：diff 模式直接沿用 diff 中的相对路径，不再用 Substring 反推；修复 CI 的 8.3 短名（C:\Users\RUNNER~1\...）下 added-line 过滤全空、0 违规静默放行
+- 显式文件列表同样沿用调用方相对路径；绝对路径回退 Get-RelPath；全量扫描改为 {Item, Rel} 包装
+- regression：生成代码排除用例改用独立 -RulesFile 并增加正控，避免污染后续 GBK 用例
+
 1.36.0  (支持 .NET / C#：探测、事实草稿与红线扫描)
 - probe-stack：.sln/.csproj 识别为 csharp/dotnet，优先级在 package.json 之前；新增 EF Core/Dapper、StackExchange.Redis/IDistributedCache、MassTransit/RabbitMQ/Kafka/Azure.Messaging 探测；测试文件同时统计 *Test.cs 与 *Tests.cs
 - probe-project：probe-facts 支持 .cs（Controller 路由、实体、消息主题、缓存 Key）
