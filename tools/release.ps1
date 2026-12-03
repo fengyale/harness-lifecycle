@@ -203,6 +203,10 @@ function Update-DocsVersions {
         $name = [System.IO.Path]::GetFileName($p)
         if ($name -eq 'usage-and-mechanism.html' -or $name -eq 'overview.html') {
             $text = [regex]::Replace($text, 'v\d+\.\d+\.\d+', ('v' + $NewVersion))
+            # The page header comment uses "<product> <x.y.z>" with no "v". Earlier
+            # releases rewrote only v-prefixed markers, so that header drifted and
+            # verify-package rejected the release.
+            $text = [regex]::Replace($text, '(?i)(Harness Lifecycle\s+)\d+\.\d+\.\d+', ('${1}' + $NewVersion))
         } elseif ($p -like '*README.en.md') {
             $text = [regex]::Replace($text, 'The package itself is now v\d+\.\d+\.\d+', ('The package itself is now v' + $NewVersion))
         } else {
@@ -420,6 +424,7 @@ function Invoke-ReleaseSelfTest {
         # docs fixtures
         New-Item -ItemType Directory -Force -Path (Join-Path $tmp 'docs\case-study') | Out-Null
         $htmlText = '<div class="eyebrow">harness-lifecycle ' + $mid + ' v1.0.0</div>' + $nl +
+                    'Self-contained visual explainer for Harness Lifecycle 1.0.0.' + $nl +
                     'built from v1.0.0 code' + $nl
         [System.IO.File]::WriteAllText((Join-Path $tmp 'docs\usage-and-mechanism.html'), $htmlText, (New-Object System.Text.UTF8Encoding($false)))
         $csText = 'quote;' + $csCn + ' v1.0.0,' + $nl + 'record date v0.9.0 stays' + $nl
@@ -484,6 +489,7 @@ function Invoke-ReleaseSelfTest {
 
         $htmlAfter = [System.IO.File]::ReadAllText((Join-Path $tmp 'docs\usage-and-mechanism.html'), [System.Text.Encoding]::UTF8)
         Assert-True ($htmlAfter.Contains('v2.0.0') -and -not $htmlAfter.Contains('v1.0.0')) 'HTML version marker not rewritten' $fails
+        Assert-True ($htmlAfter.Contains('Harness Lifecycle 2.0.0') -and -not $htmlAfter.Contains('Harness Lifecycle 1.0.0')) 'HTML header (no v) not rewritten' $fails
         $csAfter = [System.IO.File]::ReadAllText((Join-Path $tmp 'docs\case-study\README.md'), [System.Text.Encoding]::UTF8)
         Assert-True ($csAfter.Contains($csCn + ' v2.0.0')) 'Chinese case-study version not rewritten' $fails
         Assert-True (-not $csAfter.Contains('v1.0.0')) 'Chinese case-study still says v1.0.0' $fails
