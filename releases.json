@@ -1,7 +1,7 @@
 [
   {
     "version": "1.36.2",
-    "title": "((真实项目回归：红线扫描模式校验、阶段门自扫与恢复摘要))",
+    "title": "(真实项目回归：红线扫描模式校验、阶段门自扫与恢复摘要)",
     "body": [
       "- red-line-scan ps1/py：diff 模式只判 hunk 新增行，自校验 -U0 / --cached；用错模式直接 FAIL 并打印 scan mode / added lines / rerun",
       "- stage-gate：stage 4/7 有暂存改动时自扫本次增量，干净树回落 gate.jsonl 且缺记录降 WARN；失败 Detail 保留 rerun；收尾统一 -All",
