@@ -25,6 +25,10 @@ dist/
 # pages carry their own PNGs, these are editable sources only
 /docs/diagrams/
 
+# skills CLI test install + lockfile (telemetry probe, never part of the package)
+/.agents/
+/skills-lock.json
+
 # maintainer-local (this repository is the package, not a project using it).
 # Product assets live under assets/; these root-level copies only exist so the
 # maintainer's own agent can use them while developing. Never shipped, never
