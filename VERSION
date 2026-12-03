@@ -1,7 +1,14 @@
-HARNESS-LIFECYCLE VERSION 1.35.2
+HARNESS-LIFECYCLE VERSION 1.36.0
 
 changelog
 ---------
+1.36.0  (支持 .NET / C#：探测、事实草稿与红线扫描)
+- probe-stack：.sln/.csproj 识别为 csharp/dotnet，优先级在 package.json 之前；新增 EF Core/Dapper、StackExchange.Redis/IDistributedCache、MassTransit/RabbitMQ/Kafka/Azure.Messaging 探测；测试文件同时统计 *Test.cs 与 *Tests.cs
+- probe-project：probe-facts 支持 .cs（Controller 路由、实体、消息主题、缓存 Key）
+- red-line-scan ps1/py：默认扫描范围加入 *.cs；仅对 .cs 跳过 bin/obj 下的生成文件，其它语言扫描范围不变
+- 测试：test-probe 增加 .NET fixture 15 条断言；regression 增加生成文件排除用例
+- 文档：README/README.en 补语言探测范围；技能编译协议补 csharp 示例
+
 1.35.2  (门禁判定口径修复：占位符两套检查统一、SQL 评审绑定归因同构)
 - SQL 评审绑定：废除「磁盘最新 summary」兜底（真实事故：新医院的 SQL 被另一个医院
   的旧评审放行）。绑定链改为与源码归因同构——本次提交携带 summary → HARNESS_TASK
