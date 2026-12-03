@@ -34,7 +34,7 @@ try:
 except Exception:
     pass
 
-DEFAULT_INCLUDE = ["*.java", "*.kt", "*.ts", "*.tsx", "*.js", "*.vue", "*.xml", "*.sql"]
+DEFAULT_INCLUDE = ["*.java", "*.kt", "*.cs", "*.ts", "*.tsx", "*.js", "*.vue", "*.xml", "*.sql"]
 DEFAULT_EXCLUDE_DIR = [".git", "node_modules", "target", "dist", "build", "out",
                        "coverage", ".harness", ".trae", ".idea"]
 
@@ -61,6 +61,15 @@ def excluded(rel, exclude_dirs):
     return any(p in exclude_dirs for p in parts)
 
 
+def generated_cs(rel):
+    # .NET emits .cs files into bin/ and obj/; they are not project source.
+    # Only .cs is affected so other languages keep scanning those directories.
+    if not rel.lower().endswith(".cs"):
+        return False
+    parts = re.split(r"[\\/]", rel)
+    return any(p.lower() in ("bin", "obj") for p in parts)
+
+
 def collect(root, include, exclude_dirs, files):
     if files:
         picked = []
@@ -71,7 +80,7 @@ def collect(root, include, exclude_dirs, files):
             rel = rel_path(root, p)
             if not match_any(os.path.basename(p), include):
                 continue
-            if excluded(rel, exclude_dirs):
+            if excluded(rel, exclude_dirs) or generated_cs(rel):
                 continue
             picked.append((p, rel))
         return picked
@@ -84,7 +93,7 @@ def collect(root, include, exclude_dirs, files):
             rel = rel_path(root, p)
             if not match_any(n, include):
                 continue
-            if excluded(rel, exclude_dirs):
+            if excluded(rel, exclude_dirs) or generated_cs(rel):
                 continue
             picked.append((p, rel))
     return picked

@@ -18,7 +18,9 @@ if (-not $TestRoot) {
 if (Test-Path -LiteralPath $TestRoot) { Remove-Item -LiteralPath $TestRoot -Recurse -Force }
 
 $script = Join-Path (Split-Path $PSScriptRoot -Parent) 'assets\scripts\probe-project.ps1'
+$stackScript = Join-Path (Split-Path $PSScriptRoot -Parent) 'assets\scripts\probe-stack.ps1'
 $proj   = Join-Path $TestRoot 'proj'
+$csProj = Join-Path $TestRoot 'csproj'
 $empty  = Join-Path $TestRoot 'empty'
 $absOut = Join-Path $TestRoot 'out'
 $fail = 0
@@ -41,6 +43,11 @@ function Put-File {
 function Run-Probe {
     param([string]$TargetRoot, [string]$OutArg)
     $text = & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Root $TargetRoot -Out $OutArg 2>&1 | Out-String
+    return [pscustomobject]@{ Code = $LASTEXITCODE; Text = $text }
+}
+function Run-Stack {
+    param([string]$TargetRoot, [string]$OutArg)
+    $text = & powershell -NoProfile -ExecutionPolicy Bypass -File $stackScript -Root $TargetRoot -Out $OutArg 2>&1 | Out-String
     return [pscustomobject]@{ Code = $LASTEXITCODE; Text = $text }
 }
 function Read-Facts {
@@ -129,6 +136,78 @@ try {
     $notes = @($baseline.notes) -join "`n"
     Check 'baseline notes count the draft facts' ($notes -match 'probe-facts: 2 entities / 1 controllers / 1 topics / 1 keys / 1 tables')
     Check 'baseline notes name the draft file' ($notes -match 'baseline/probe-facts\.json')
+
+    # ------------------------------------------------------- .NET / C# fixture
+    Write-Host '=== .NET / C# detection ===' -ForegroundColor Cyan
+    $cs = Join-Path $csProj 'src\Demo.Api'
+    Put-File (Join-Path $csProj 'Demo.sln') @('Microsoft Visual Studio Solution File, Format Version 12.00')
+    Put-File (Join-Path $cs 'Demo.Api.csproj') @('<Project Sdk="Microsoft.NET.Sdk.Web"></Project>')
+    Put-File (Join-Path $cs 'Controllers\OrderController.cs') @(
+        'using Microsoft.AspNetCore.Mvc;',
+        'namespace Demo.Api.Controllers;',
+        '[Route("api/orders")]',
+        'public class OrderController : ControllerBase',
+        '{',
+        '    [HttpGet("{id}")]',
+        '    public IActionResult Get(int id) => Ok();',
+        '}'
+    )
+    Put-File (Join-Path $cs 'Models\OrderEntity.cs') @(
+        'using System.ComponentModel.DataAnnotations.Schema;',
+        'namespace Demo.Api.Models;',
+        '[Table("orders")]',
+        'public class OrderEntity { public int Id { get; set; } }'
+    )
+    Put-File (Join-Path $cs 'Data\DemoDbContext.cs') @(
+        'using Microsoft.EntityFrameworkCore;',
+        'public class DemoDbContext : DbContext { public DbSet<OrderEntity> Orders { get; set; } }'
+    )
+    Put-File (Join-Path $cs 'Services\OrderService.cs') @(
+        'using StackExchange.Redis;',
+        'public class OrderService {',
+        '    private const string OrderKey = "demo:order:{id}";',
+        '    private readonly IDistributedCache _cache;',
+        '}'
+    )
+    Put-File (Join-Path $cs 'Messaging\OrderPublisher.cs') @(
+        'using MassTransit;',
+        'public class OrderPublisher {',
+        '    public void Configure(IBusRegistrationConfigurator cfg) {',
+        '        cfg.ReceiveEndpoint("demo-order-created", e => { });',
+        '    }',
+        '}'
+    )
+    Put-File (Join-Path $csProj 'tests\Demo.Tests\OrderTests.cs') @('public class OrderTests { }')
+    # A root package.json must not flip a .NET solution to javascript.
+    Put-File (Join-Path $csProj 'package.json') @('{ "name": "demo-ui" }')
+
+    $r = Run-Probe -TargetRoot $csProj -OutArg 'baseline'
+    Check 'C# probe exits 0' ($r.Code -eq 0)
+    $csFacts = $null
+    try { $csFacts = Read-Facts (Join-Path $csProj 'baseline\probe-facts.json') } catch { }
+    Check 'C# probe-facts.json parses' ($null -ne $csFacts)
+    if ($csFacts) {
+        Check 'C# controller captured' (@($csFacts.controllers | ForEach-Object { $_.name }) -contains 'OrderController')
+        $csCtrl = @($csFacts.controllers | Where-Object { $_.name -eq 'OrderController' })
+        Check 'C# route attribute becomes the mapping' (@($csCtrl).Count -eq 1 -and $csCtrl[0].mapping -eq 'api/orders')
+        Check 'C# entity captured from Models/' (@($csFacts.entities | ForEach-Object { $_.name }) -contains 'OrderEntity')
+        Check 'C# topic captured from ReceiveEndpoint' (@($csFacts.topics | ForEach-Object { $_.topic }) -contains 'demo-order-created')
+        Check 'C# cache key captured' (@($csFacts.cacheKeys | ForEach-Object { $_.key }) -contains 'demo:order:{id}')
+    }
+
+    $r = Run-Stack -TargetRoot $csProj -OutArg 'stack.json'
+    Check 'probe-stack exits 0' ($r.Code -eq 0)
+    $st = $null
+    try { $st = (Get-Content -LiteralPath (Join-Path $csProj 'stack.json') -Raw -Encoding UTF8) | ConvertFrom-Json } catch { }
+    Check 'stack.json parses' ($null -ne $st)
+    if ($st) {
+        Check 'language is csharp even with a root package.json' ($st.language -eq 'csharp')
+        Check 'build tool is dotnet' ($st.buildTool -eq 'dotnet')
+        Check 'EF Core is detected' ($st.orm -eq 'efcore')
+        Check 'Redis cache is detected' ($st.cache -eq 'redis')
+        Check 'MassTransit is detected as mq' ($st.mq -eq 'present')
+        Check 'xUnit *Tests.cs is counted' ([int]$st.testFiles -ge 1)
+    }
 
     # ------------------------------------------------------- truncation run
     Write-Host '=== 60-per-class cap ===' -ForegroundColor Cyan

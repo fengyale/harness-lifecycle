@@ -356,6 +356,7 @@ A template pack assumes you know what you need and hands you a set of files. Thi
 - **pwsh 7, macOS, Linux**: written for 5.1-compatible syntax; the gate layer runs across OSes, the inspection layer has not been verified per platform. See [platform adapters](references/平台适配.md).
 - **Platform discovery**: TRAE `.trae/skills`, Claude Code `.claude/skills`, Codex `.agents/skills`, CodeBuddy `.codebuddy/skills` each get their own entry; when one machine runs several platforms, only the current one is created — the rest are listed with a `setup-links.ps1 -Dest` command instead of being created for you (junctions do not travel with git). Subagents: TRAE `.trae/agents`, Claude `.claude/agents` and CodeBuddy `.codebuddy/agents` reuse the Markdown files directly; Codex uses `.codex/agents/*.toml` and needs a TOML rewrite.
 - **Known trade-offs**: the red-line scan covers new lines only, so legacy violations do not block commits; a new project's E0 anchors only emit a WARN after code lands and do not block merges—the first real task must upgrade them to E1/E2.
+- **Language detection**: `probe-stack` recognises Java/Kotlin (Maven/Gradle), Go, JavaScript/TypeScript, Python and C# (`.sln`/`.csproj`, including EF Core, Redis, MassTransit/Kafka/RabbitMQ and `*Tests.cs`); other languages and nested solutions (e.g. `src/App.sln`) stay `unknown` and need the stack and commands filled into `AGENTS.md` by hand.
 
 ## Contributing
 

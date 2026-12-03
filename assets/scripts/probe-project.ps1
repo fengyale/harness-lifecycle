@@ -218,7 +218,7 @@ function Get-ProbeFiles {
     while ($stack.Count -gt 0) {
         $cur = $stack.Pop()
         foreach ($f in @(Get-ChildItem -LiteralPath $cur.Full -File -Force -ErrorAction SilentlyContinue)) {
-            if (-not ($f.Name -like '*.java' -or $f.Name -like '*.sql')) { continue }
+            if (-not ($f.Name -like '*.java' -or $f.Name -like '*.cs' -or $f.Name -like '*.sql')) { continue }
             $rel = if ($cur.Rel) { $cur.Rel + '/' + $f.Name } else { $f.Name }
             $found.Add([pscustomobject]@{ FullName = $f.FullName; Rel = $rel; Name = $f.Name })
         }
@@ -250,6 +250,11 @@ $cacheKeyRe = [regex]'(?i)"([a-z0-9_-]+:[a-z0-9_:{}.-]+)"'
 # An optional backticked schema prefix is common (CREATE TABLE `db`.`t`); the
 # captured group must be the table name, not the schema.
 $tableRe    = [regex]'(?i)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[`"\[]?[A-Za-z0-9_]+[`"\]]?\s*\.\s*)?[`"\[]?([A-Za-z0-9_]+)'
+# .NET: ASP.NET Core routes are attributes; take the first verb/route attribute.
+$csRouteRe  = [regex]'(?i)\[\s*(?:Route|HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch)\s*\(\s*"([^"]+)"'
+# MassTransit / raw client endpoints: ReceiveEndpoint("queue"), Consume("topic").
+$csTopicRe  = [regex]'(?i)\b(?:ReceiveEndpoint|Subscribe|Consume)\s*(?:<[^>]+>)?\s*\(\s*"([^"]+)"'
+$csTopicAttrRe = [regex]'(?i)\[\s*Topic\s*\(\s*"([^"]+)"'
 
 $factEntities    = New-Object System.Collections.Generic.List[object]
 $factControllers = New-Object System.Collections.Generic.List[object]
@@ -279,6 +284,42 @@ foreach ($f in @(Get-ProbeFiles -StartPath $rootPath -RelPrefix '')) {
 
         if ($text -match 'MessageListener|@KafkaListener|@RabbitListener') {
             $tm = $topicRe.Match($text)
+            if ($tm.Success) {
+                $factTopics.Add([pscustomobject][ordered]@{ topic = $tm.Groups[1].Value; path = $f.Rel })
+            }
+        }
+
+        if ($f.Rel -match '(?i)cache|redis|service|repository') {
+            foreach ($km in $cacheKeyRe.Matches($text)) {
+                $k = $km.Groups[1].Value
+                if ($k.Length -le 80 -and $keySeen.Add($k)) {
+                    $factKeys.Add([pscustomobject][ordered]@{ key = $k; path = $f.Rel })
+                }
+            }
+        }
+    } elseif ($f.Name -like '*.cs') {
+        $text = Read-ProbeText $f.FullName
+
+        if ($f.Rel -match '(?i)(^|/)controllers?/' -or $f.Name -match '(?i)Controller\.cs$') {
+            $cls = $f.Name -replace '\.cs$', ''
+            $m = $csRouteRe.Match($text)
+            $mapping = if ($m.Success) { $m.Groups[1].Value } else { $null }
+            $factControllers.Add([pscustomobject][ordered]@{ name = $cls; path = $f.Rel; mapping = $mapping })
+        }
+
+        # C# has no annotation-based entity convention, so the folder name and
+        # the [Table] attribute are the cheapest evidence. A file under Models/
+        # may still be a DTO; the draft is confirmation material, not authority.
+        if ($f.Rel -match '(?i)(^|/)(models?|entities|entity|domain)/' -or $f.Name -match '(?i)(Entity|Model)\.cs$' -or $text -match '(?i)\[\s*Table\s*\(') {
+            $cls = $f.Name -replace '\.cs$', ''
+            if ($cls -and $cls -notmatch '^(Entity|Model)$') {
+                $factEntities.Add([pscustomobject][ordered]@{ name = $cls; path = $f.Rel })
+            }
+        }
+
+        if ($text -match 'MassTransit|RabbitMQ\.Client|Confluent\.Kafka|IBusControl|BackgroundService') {
+            $tm = $csTopicAttrRe.Match($text)
+            if (-not $tm.Success) { $tm = $csTopicRe.Match($text) }
             if ($tm.Success) {
                 $factTopics.Add([pscustomobject][ordered]@{ topic = $tm.Groups[1].Value; path = $f.Rel })
             }

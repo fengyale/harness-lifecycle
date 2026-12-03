@@ -35,6 +35,18 @@ function Test-AnyFile {
     return $false
 }
 
+# -LiteralPath does not expand wildcards, so '*.sln' passed to Test-AnyFile
+# would never match. Expand globs through -Filter instead.
+function Test-AnyGlob {
+    param([string[]]$Patterns)
+    foreach ($p in $Patterns) {
+        $hit = Get-ChildItem -LiteralPath $rootPath -File -Filter $p -Force -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($hit) { return $true }
+    }
+    return $false
+}
+
 # Stack detection must only see project source. A project-level skill install
 # lives under .trae/skills, and .harness/upgrade holds old copies; scanning them
 # can make a template/backup look like the project's real build or stack.
@@ -65,6 +77,8 @@ if (Test-Path -LiteralPath (Join-Path $rootPath 'pom.xml')) {
     if ($pom) { $modules = ([regex]::Matches($pom, '<module>')).Count }
 } elseif ((Test-Path -LiteralPath (Join-Path $rootPath 'build.gradle')) -or (Test-Path -LiteralPath (Join-Path $rootPath 'build.gradle.kts'))) {
     $buildTool = 'gradle'
+} elseif (Test-AnyGlob @('*.sln', '*.csproj')) {
+    $buildTool = 'dotnet'
 } elseif (Test-Path -LiteralPath (Join-Path $rootPath 'package.json')) {
     $buildTool = 'npm'
 }
@@ -74,6 +88,7 @@ $language = 'unknown'
 $codeExts = @()
 if (Test-AnyFile @('pom.xml', 'build.gradle')) { $language = 'java'; $codeExts = @('.java', '.kt') }
 elseif (Test-Path -LiteralPath (Join-Path $rootPath 'go.mod')) { $language = 'go'; $codeExts = @('.go') }
+elseif (Test-AnyGlob @('*.sln', '*.csproj')) { $language = 'csharp'; $codeExts = @('.cs') }
 elseif (Test-Path -LiteralPath (Join-Path $rootPath 'package.json')) { $language = 'javascript'; $codeExts = @('.ts', '.tsx', '.js', '.vue') }
 elseif (Test-AnyFile @('pyproject.toml', 'requirements.txt')) { $language = 'python'; $codeExts = @('.py') }
 
@@ -92,6 +107,15 @@ if ($codeExts.Count -gt 0) {
         if ($ormHit) { $orm = 'jpa' }
     }
 }
+# .NET: EF Core exposes DbContext / DbSet<T>, Dapper marks itself by using Dapper.
+if (-not $orm -and $language -eq 'csharp') {
+    $ormHit = Find-Marker @('Microsoft.EntityFrameworkCore', 'DbContext', 'DbSet<') $codeExts
+    if ($ormHit) { $orm = 'efcore' }
+}
+if (-not $orm -and $language -eq 'csharp') {
+    $ormHit = Find-Marker @('using Dapper', 'Dapper.SqlMapper', 'SqlSugar', 'FreeSql') $codeExts
+    if ($ormHit) { $orm = 'dapper' }
+}
 
 # -------------------------------------------------------------------- cache
 $cache = $null
@@ -105,6 +129,10 @@ if ($codeExts.Count -gt 0) {
         if ($apiHit) { $cacheApi = 'RedisUtils' }
     }
 }
+if (-not $cache -and $language -eq 'csharp') {
+    $cacheHit = Find-Marker @('StackExchange.Redis', 'IDistributedCache', 'IConnectionMultiplexer') $codeExts
+    if ($cacheHit) { $cache = 'redis' }
+}
 
 # ----------------------------------------------------------------------- mq
 $mq = $null
@@ -113,10 +141,20 @@ if ($codeExts.Count -gt 0) {
     $mqHit = Find-Marker @('rocketmq', 'RocketMQ', 'KafkaTemplate', 'rabbitmq', 'RabbitTemplate', '@RabbitListener', 'amqp') $codeExts
     if ($mqHit) { $mq = 'present' }
 }
+if (-not $mq -and $language -eq 'csharp') {
+    $mqHit = Find-Marker @('MassTransit', 'RabbitMQ.Client', 'Confluent.Kafka', 'Azure.Messaging', 'IBusControl') $codeExts
+    if ($mqHit) { $mq = 'present' }
+}
 
 # --------------------------------------------------------------------- test
+# xUnit / NUnit name suites *Tests.cs; MSTest may use *Test.cs, so both globs
+# are collected for C# and deduplicated.
 $testFiles = @(Get-ScanFiles -Pattern '*Test.*' |
-    Where-Object { $_.Extension -in @('.java', '.kt', '.ts', '.js', '.py', '.go') })
+    Where-Object { $_.Extension -in @('.java', '.kt', '.ts', '.js', '.py', '.go', '.cs') })
+if ($language -eq 'csharp') {
+    $testFiles += @(Get-ScanFiles -Pattern '*Tests.*' | Where-Object { $_.Extension -eq '.cs' })
+    $testFiles = @($testFiles | Sort-Object FullName -Unique)
+}
 
 # ----------------------------------------------------------------- frontend
 $frontend = $null

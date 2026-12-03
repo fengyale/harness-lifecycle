@@ -53,7 +53,7 @@ param(
     [switch]$FilesFromStdin,
     [switch]$DiffFromStdin,
     [string]$DiffFile,
-    [string[]]$Include = @('*.java', '*.kt', '*.ts', '*.tsx', '*.js', '*.vue', '*.xml', '*.sql'),
+    [string[]]$Include = @('*.java', '*.kt', '*.cs', '*.ts', '*.tsx', '*.js', '*.vue', '*.xml', '*.sql'),
     [string[]]$ExcludeDir = @('.git', 'node_modules', 'target', 'dist', 'build', 'out', 'coverage', '.harness', '.trae', '.idea'),
     [string[]]$Rules,
     [switch]$ListRules,
@@ -119,6 +119,10 @@ function Test-Selected {
     $rel = Get-RelPath $File.FullName
     $parts = $rel -split '[\\/]'
     foreach ($d in $parts) { if ($ExcludeDir -contains $d) { return $false } }
+    # .NET writes generated sources into bin/ and obj/. Those .cs files were not
+    # written by the project, so a *.cs rule would flag generated code. Other
+    # languages keep their existing bin/obj behaviour.
+    if ($File.Extension.ToLower() -eq '.cs' -and ($parts | Where-Object { $_ -eq 'bin' -or $_ -eq 'obj' })) { return $false }
     return $true
 }
 

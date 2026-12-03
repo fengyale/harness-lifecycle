@@ -356,6 +356,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 - **Windows + Windows PowerShell 5.1**：主要支持路径，脚本与测试在这里验证。
 - **pwsh 7、macOS、Linux**：按 5.1 兼容语法编写，门禁层可跨 OS，体检层尚未逐一验证。详见 [平台适配](references/平台适配.md)。
 - **平台发现**：TRAE `.trae/skills`、Claude Code `.claude/skills`、Codex `.agents/skills`、CodeBuddy `.codebuddy/skills` 各自建入口；一台设备有多个平台时，只建当前平台，其余列出来并给 `setup-links.ps1 -Dest` 命令，不代建（junction 不入库）。子代理：TRAE `.trae/agents`、Claude `.claude/agents`、CodeBuddy `.codebuddy/agents` 可直接复用 Markdown；Codex 用 `.codex/agents/*.toml`，需按 TOML 重写。
+- **语言探测**：`probe-stack` 识别 Java/Kotlin（Maven/Gradle）、Go、JavaScript/TypeScript、Python 与 C#（`.sln`/`.csproj`，含 EF Core、Redis、MassTransit/Kafka/RabbitMQ 与 `*Tests.cs`）；其它语言、嵌套解决方案（如 `src/App.sln`）按 `unknown` 处理，技术栈与命令需手工补进 `AGENTS.md`。
 - **已知取舍**：红线扫描只覆盖新增行，存量违规不阻塞提交；新项目 E0 在代码落地后只报 WARN 要求升级，不会自动阻止合并，第一个真实任务必须把它换成 E1/E2。
 
 ## 参与贡献

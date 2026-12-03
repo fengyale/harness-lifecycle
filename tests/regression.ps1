@@ -708,6 +708,40 @@ if ($rlPart -notmatch '\[WARN\]') { Write-Host "PARTIAL LIST DID NOT PRINT [WARN
 if ($rlPart -notmatch 'missing\.java') { Write-Host "PARTIAL LIST DID NOT NAME THE SKIPPED PATH" -ForegroundColor Red; $script:fail++ }
 Remove-Item -LiteralPath "$proj\a.java", "$proj\b.java" -Force
 
+Step 'red-line-scan ignores generated bin/obj .cs files'
+# .NET puts generated sources under bin/ and obj/. A project that rewrites its
+# red lines for *.cs must not have the scanner flag machine-written files.
+$rlRules = Join-Path $proj 'scripts\red-line-rules.json'
+$rlRulesBak = "$rlRules.regression-bak"
+$csRuleText = @'
+{
+  "rules": [
+    {
+      "id": "R1",
+      "name": "regression generated-code probe",
+      "pattern": "throw new RuntimeException",
+      "include": ["*.cs"],
+      "hint": "test rule"
+    }
+  ]
+}
+'@
+Copy-Item -LiteralPath $rlRules -Destination $rlRulesBak -Force
+try {
+    [System.IO.File]::WriteAllText($rlRules, $csRuleText, (New-Object System.Text.UTF8Encoding($false)))
+    New-Item -ItemType Directory -Force -Path "$proj\bin" | Out-Null
+    New-Item -ItemType Directory -Force -Path "$proj\src" | Out-Null
+    Set-Content -LiteralPath "$proj\bin\Generated.cs" -Value 'class G { void f() { throw new RuntimeException("x"); } }' -Encoding ASCII
+    Set-Content -LiteralPath "$proj\src\Clean.cs" -Value 'class C { }' -Encoding ASCII
+    $rlGen = Invoke-Harness "$proj\scripts\red-line-scan.ps1" @{ Root = $proj; Files = 'bin/Generated.cs,src/Clean.cs' } | Out-String
+    if ($LASTEXITCODE -ne 0) { Write-Host "GENERATED .cs NOT IGNORED (exit $LASTEXITCODE)" -ForegroundColor Red; Write-Host $rlGen; $script:fail++ }
+    if ($rlGen -match 'Generated\.cs') { Write-Host "GENERATED .cs WAS REPORTED" -ForegroundColor Red; $script:fail++ }
+} finally {
+    Move-Item -LiteralPath $rlRulesBak -Destination $rlRules -Force
+    if (Test-Path -LiteralPath "$proj\bin") { Remove-Item -LiteralPath "$proj\bin" -Recurse -Force }
+    if (Test-Path -LiteralPath "$proj\src") { Remove-Item -LiteralPath "$proj\src" -Recurse -Force }
+}
+
 Step 'red-line-scan decodes the index blob as UTF-8 on a GBK console'
 # Regression: the blob used to be read with `& git show`, so the PowerShell
 # pipeline decoded it with [Console]::OutputEncoding. On a zh-CN host that is
