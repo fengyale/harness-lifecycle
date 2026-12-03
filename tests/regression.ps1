@@ -711,8 +711,9 @@ Remove-Item -LiteralPath "$proj\a.java", "$proj\b.java" -Force
 Step 'red-line-scan ignores generated bin/obj .cs files'
 # .NET puts generated sources under bin/ and obj/. A project that rewrites its
 # red lines for *.cs must not have the scanner flag machine-written files.
-$rlRules = Join-Path $proj 'scripts\red-line-rules.json'
-$rlRulesBak = "$rlRules.regression-bak"
+# The probe rule lives in its own file so this step cannot leak into later ones
+# (the GBK test below reads the project's real rule table).
+$csRules = Join-Path $proj 'generated-cs-rules.json'
 $csRuleText = @'
 {
   "rules": [
@@ -726,20 +727,23 @@ $csRuleText = @'
   ]
 }
 '@
-Copy-Item -LiteralPath $rlRules -Destination $rlRulesBak -Force
+[System.IO.File]::WriteAllText($csRules, $csRuleText, (New-Object System.Text.UTF8Encoding($false)))
 try {
-    [System.IO.File]::WriteAllText($rlRules, $csRuleText, (New-Object System.Text.UTF8Encoding($false)))
     New-Item -ItemType Directory -Force -Path "$proj\bin" | Out-Null
     New-Item -ItemType Directory -Force -Path "$proj\src" | Out-Null
     Set-Content -LiteralPath "$proj\bin\Generated.cs" -Value 'class G { void f() { throw new RuntimeException("x"); } }' -Encoding ASCII
+    Set-Content -LiteralPath "$proj\src\Violation.cs" -Value 'class V { void f() { throw new RuntimeException("x"); } }' -Encoding ASCII
     Set-Content -LiteralPath "$proj\src\Clean.cs" -Value 'class C { }' -Encoding ASCII
-    $rlGen = Invoke-Harness "$proj\scripts\red-line-scan.ps1" @{ Root = $proj; Files = 'bin/Generated.cs,src/Clean.cs' } | Out-String
-    if ($LASTEXITCODE -ne 0) { Write-Host "GENERATED .cs NOT IGNORED (exit $LASTEXITCODE)" -ForegroundColor Red; Write-Host $rlGen; $script:fail++ }
+    $rlGen = Invoke-Harness "$proj\scripts\red-line-scan.ps1" @{ Root = $proj; RulesFile = $csRules; Files = 'bin/Generated.cs,src/Violation.cs,src/Clean.cs' } | Out-String
+    # The control file under src/ must be reported; otherwise a green result only
+    # proves the custom rule was never applied.
+    if ($LASTEXITCODE -ne 1) { Write-Host "GENERATED-CODE PROBE RULE NOT APPLIED (exit $LASTEXITCODE)" -ForegroundColor Red; Write-Host $rlGen; $script:fail++ }
+    if ($rlGen -notmatch 'Violation\.cs') { Write-Host "CONTROL .cs WAS NOT REPORTED" -ForegroundColor Red; Write-Host $rlGen; $script:fail++ }
     if ($rlGen -match 'Generated\.cs') { Write-Host "GENERATED .cs WAS REPORTED" -ForegroundColor Red; $script:fail++ }
 } finally {
-    Move-Item -LiteralPath $rlRulesBak -Destination $rlRules -Force
     if (Test-Path -LiteralPath "$proj\bin") { Remove-Item -LiteralPath "$proj\bin" -Recurse -Force }
     if (Test-Path -LiteralPath "$proj\src") { Remove-Item -LiteralPath "$proj\src" -Recurse -Force }
+    if (Test-Path -LiteralPath $csRules) { Remove-Item -LiteralPath $csRules -Force }
 }
 
 Step 'red-line-scan decodes the index blob as UTF-8 on a GBK console'
