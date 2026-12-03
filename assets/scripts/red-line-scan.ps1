@@ -252,11 +252,22 @@ if ($explicitList -or $Files.Count -gt 0) {
         if (-not (Test-Path -LiteralPath $p)) { if ($explicitList) { $missingPaths.Add($f) }; continue }
         $item = Get-Item -LiteralPath $p -ErrorAction SilentlyContinue
         if (-not $item -or $item.PSIsContainer) { if ($explicitList) { $missingPaths.Add($f) }; continue }
-        if (Test-Selected $item) { $allFiles += $item }
+        # Keep the caller's relative path: in diff mode those keys are what the
+        # added-line map uses. Recomputing them with Substring breaks when the
+        # root is an 8.3 short name (CI: C:\Users\RUNNER~1\...) while Get-Item
+        # returns the long path, so every line looked unadded and the gate
+        # silently passed.
+        $relGiven = if ([System.IO.Path]::IsPathRooted([string]$f)) {
+            Get-RelPath $item.FullName
+        } else {
+            (([string]$f) -replace '\\', '/') -replace '^\./', ''
+        }
+        if (Test-Selected $item) { $allFiles += [pscustomobject]@{ Item = $item; Rel = $relGiven } }
     }
 } else {
     $allFiles = @(Get-ChildItem -LiteralPath $rootPath -Recurse -File -Force -ErrorAction SilentlyContinue |
-        Where-Object { Test-Selected $_ })
+        Where-Object { Test-Selected $_ } |
+        ForEach-Object { [pscustomobject]@{ Item = $_; Rel = (Get-RelPath $_.FullName) } })
 }
 
 if ($explicitList -and $missingPaths.Count -gt 0 -and -not $Quiet) {
@@ -284,8 +295,9 @@ function Add-Violation {
     })
 }
 
-foreach ($file in $allFiles) {
-    $rel = Get-RelPath $file.FullName
+foreach ($entry in $allFiles) {
+    $file = $entry.Item
+    $rel = $entry.Rel
 
     # diff mode: only files touched by this change, and only their added lines
     $addedForFile = $null
