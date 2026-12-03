@@ -573,6 +573,16 @@ Check 'new-tool added'      (Test-Path -LiteralPath "$proj\scripts\new-tool.ps1"
 Check 'old lessons moved to tracked path' ((Test-Path -LiteralPath "$proj\.harness\lessons.md") -and -not (Test-Path -LiteralPath "$proj\.harness\metrics\lessons.md"))
 Check 'old promoted moved to tracked path' ((Test-Path -LiteralPath "$proj\.harness\lessons-promoted.txt") -and -not (Test-Path -LiteralPath "$proj\.harness\metrics\promoted.txt"))
 Check 'version marker updated' ((Get-Content -LiteralPath "$proj\.harness\.installed-version" -TotalCount 1) -eq '9.9.9')
+# Baseline hashes are recorded for package-owned scripts. verify-harness reports
+# a drift as WARN only: a project may patch a script, and FAIL would push it to
+# delete the check instead of accepting the upcoming overwrite.
+$verLines = @([System.IO.File]::ReadAllLines("$proj\.harness\.installed-version", [System.Text.Encoding]::UTF8))
+$baselineLines = @($verLines | Where-Object { $_ -match '^baseline: scripts/.+=[0-9A-Fa-f]{16,}$' })
+Check 'installed-version records script baselines' ($baselineLines.Count -gt 0)
+Add-Content -LiteralPath "$proj\scripts\stage-gate.ps1" -Value '# local patch for the baseline test' -Encoding ASCII
+$vhOut = Invoke-Harness "$proj\scripts\verify-harness.ps1" @{ Root = $proj } | Out-String
+Check 'verify-harness warns on baseline drift' (($vhOut -match '\[WARN\]\s+baseline') -and ($vhOut -match 'stage-gate\.ps1'))
+Check 'baseline drift is not a failure' (-not ($vhOut -match '\[FAIL\]\s+baseline'))
 Check 'history preserved' ((Get-Content -LiteralPath "$proj\.harness\changes\demo\summary.md") -eq 'history-record')
 Check 'project JSON untouched' ((Get-Content -LiteralPath "$proj\scripts\red-line-rules.json" -Raw) -eq $jsonBefore)
 
@@ -588,6 +598,7 @@ Check 'required JSON merged: requiredAnyOf added' ($mergedConfig.PSObject.Proper
 Check 'required JSON merged: sqlReview added' ($mergedConfig.PSObject.Properties.Name -contains 'sqlReview')
 Check 'required JSON merged: summaryContent added' ($mergedConfig.PSObject.Properties.Name -contains 'summaryContent')
 Check 'required JSON merged: recordsTracked added' ($mergedConfig.PSObject.Properties.Name -contains 'recordsTracked')
+Check 'required JSON merged: harnessTracked added' ($mergedConfig.PSObject.Properties.Name -contains 'harnessTracked')
 # Strict mode is a migration default: an upgraded project must keep WARN until
 # its older skills are re-anchored, otherwise the first verify goes red.
 Check 'required JSON merged: groundingStrict is false on upgrade' ($mergedConfig.PSObject.Properties.Name -contains 'groundingStrict' -and $mergedConfig.groundingStrict -eq $false)

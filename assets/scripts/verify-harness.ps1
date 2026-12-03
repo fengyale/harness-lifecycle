@@ -587,6 +587,8 @@ if (-not $gitDir) {
     $coreTracked = @(
         'AGENTS.md',
         'scripts/check-summary.ps1',
+        'scripts/red-line-scan.ps1',
+        'scripts/install-git-hooks.ps1',
         '.harness/changes/README.md',
         ('.harness/rules/' + (-join ([char]0x5F00, [char]0x53D1, [char]0x6D41, [char]0x7A0B, [char]0x89C4, [char]0x8303)) + '.md')
     )
@@ -615,6 +617,36 @@ if (-not $gitDir) {
         Add-Result 'tracked' 'WARN' $trackMsg
     } else {
         Add-Result 'tracked' 'PASS' 'harness core files are tracked'
+    }
+}
+
+# ------------------------------------------------------- 6c installed baseline
+# update-harness records a SHA256 for every package-owned script. A mismatch
+# means this copy was edited in place. It is a WARN, not a FAIL: a project may
+# legitimately patch a script, and FAIL would push it to delete the check. The
+# message states what the next upgrade will do (overwrite + back up).
+$markerPath = Join-Path $rootPath '.harness\.installed-version'
+if (Test-Path -LiteralPath $markerPath) {
+    $baselineCount = 0
+    $baselineDrift = @()
+    foreach ($line in [System.IO.File]::ReadAllLines($markerPath, [System.Text.Encoding]::UTF8)) {
+        if ($line -match '^\s*baseline:\s*(\S+)=([0-9A-Fa-f]{16,})') {
+            $brel = $matches[1]
+            $want = $matches[2].ToLowerInvariant()
+            $bfull = Join-Path $rootPath ($brel -replace '/', '\')
+            if (-not (Test-Path -LiteralPath $bfull)) { continue }
+            $baselineCount++
+            $got = (Get-FileHash -LiteralPath $bfull -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($got -ne $want) { $baselineDrift += $brel }
+        }
+    }
+    if ($baselineCount -gt 0) {
+        if ($baselineDrift.Count -gt 0) {
+            $baseMsg = ($baselineDrift -join ', ') + ' differs from the installed baseline; an upgrade will overwrite it and back it up under .harness/upgrade/<stamp>. If the edit is intentional, expect it to be replaced.'
+            Add-Result 'baseline' 'WARN' $baseMsg
+        } else {
+            Add-Result 'baseline' 'PASS' 'package scripts match the installed baseline'
+        }
     }
 }
 

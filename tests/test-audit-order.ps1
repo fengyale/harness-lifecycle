@@ -198,6 +198,58 @@ try {
     Remove-Item -LiteralPath $TestRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+Write-Host '=== install PR: base lacks the tree, head adds it ===' -ForegroundColor Cyan
+# Installing the harness is the one PR where Base has no .harness/changes and
+# Head does. It is adoption, not an untracked tree; it must skip, not FAIL.
+$proj5 = Join-Path $TestRoot ('audit-install-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+try {
+    New-Item -ItemType Directory -Force -Path $proj5 | Out-Null
+    & git -C $proj5 init -q
+    & git -C $proj5 config user.email 'audit@test.local'
+    & git -C $proj5 config user.name 'audit test'
+    Set-Content -LiteralPath "$proj5\Bootstrap.java" -Value 'class Bootstrap { }' -Encoding ASCII
+    & git -C $proj5 add -A
+    & git -C $proj5 commit -q -m 'chore: bootstrap'
+    $b5 = ([string](& git -C $proj5 rev-parse HEAD | Select-Object -First 1)).Trim()
+    New-Item -ItemType Directory -Force -Path "$proj5\.harness\changes" | Out-Null
+    Set-Content -LiteralPath "$proj5\.harness\changes\README.md" -Value '# changes' -Encoding UTF8
+    Set-Content -LiteralPath "$proj5\AGENTS.md" -Value '# harness' -Encoding UTF8
+    & git -C $proj5 add -A
+    & git -C $proj5 commit -q -m 'chore: install harness'
+    $out5 = & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Root $proj5 -Base $b5 -Feature demo 2>&1 | Out-String
+    Check 'an install PR is first adoption, not an untracked tree' (($LASTEXITCODE -eq 0) -and ($out5 -match 'first harness adoption'))
+} finally {
+    Remove-Item -LiteralPath $TestRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Write-Host '=== harness on disk but not in git ===' -ForegroundColor Cyan
+# The third state: .harness / scripts exist on disk, are not ignored, and were
+# never committed. A missing .harness/changes at base used to read as "first
+# adoption"; that let the whole gate tree live outside version control.
+$proj4 = Join-Path $TestRoot ('audit-untracked-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+try {
+    New-Item -ItemType Directory -Force -Path $proj4 | Out-Null
+    & git -C $proj4 init -q
+    & git -C $proj4 config user.email 'audit@test.local'
+    & git -C $proj4 config user.name 'audit test'
+    Set-Content -LiteralPath "$proj4\Bootstrap.java" -Value 'class Bootstrap { }' -Encoding ASCII
+    & git -C $proj4 add -A
+    & git -C $proj4 commit -q -m 'chore: bootstrap'
+    $b4 = ([string](& git -C $proj4 rev-parse HEAD | Select-Object -First 1)).Trim()
+    New-Item -ItemType Directory -Force -Path "$proj4\.harness\changes" | Out-Null
+    New-Item -ItemType Directory -Force -Path "$proj4\scripts" | Out-Null
+    Set-Content -LiteralPath "$proj4\.harness\.installed-version" -Value '1.0.0' -Encoding ASCII
+    Set-Content -LiteralPath "$proj4\.harness\changes\README.md" -Value '# changes' -Encoding UTF8
+    Set-Content -LiteralPath "$proj4\scripts\red-line-scan.ps1" -Value '# stub' -Encoding ASCII
+    $out4 = & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Root $proj4 -Base $b4 -Feature demo 2>&1 | Out-String
+    Check 'an untracked harness is not first adoption' (($LASTEXITCODE -eq 1) -and ($out4 -match 'on disk') -and ($out4 -match 'not in git'))
+    Set-Content -LiteralPath "$proj4\scripts\harness-required.json" -Value '{"harnessTracked":false}' -Encoding UTF8
+    $out4b = & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Root $proj4 -Base $b4 -Feature demo 2>&1 | Out-String
+    Check 'harnessTracked=false is an explicit WARN skip' (($LASTEXITCODE -eq 0) -and ($out4b -match 'harnessTracked=false') -and ($out4b -match '\[WARN\]'))
+} finally {
+    Remove-Item -LiteralPath $TestRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Write-Host ''
 if ($fail -gt 0) {
     Write-Host "AUDIT ORDER TEST FAILED ($fail)" -ForegroundColor Red

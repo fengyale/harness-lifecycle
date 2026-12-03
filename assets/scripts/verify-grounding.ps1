@@ -17,9 +17,11 @@
                     hard line limit (a skill costs context only when triggered).
                     Skill count is unlimited by default, pass -MaxGrounded N
                     only during cold start
-    5. stale        code behind an [E2] anchor changed after the skill was verified
-                    ("- verified: YYYY-MM-DD" resets the clock). FAIL when the skill
-                    was loaded in the last 14 days, WARN otherwise
+    5. stale        content behind an [E2] anchor changed after the skill was
+                    verified ("- verified-hash: <16 hex>" is the content receipt;
+                    "- verified: YYYY-MM-DD" stays for humans). FAIL when the skill
+                    was loaded in the last 14 days, WARN otherwise. Old skills with
+                    no hash only WARN -- mtime is never used to fail.
     6. coverage     a filled project must not keep the template's placeholder rows:
                     a placeholder structure tree is FAIL, a wiki table that is
                     still a template is WARN (needs .harness\stack.json)
@@ -510,35 +512,57 @@ foreach ($s in $skillFiles) {
         }
     }
 
-    # --- staleness: watched code changed after the skill was last verified.
-    # "- verified: YYYY-MM-DD" resets the clock after a human re-reads the skill;
-    # without it the skill file's own mtime is used.
-    $verified = $null
+    # --- staleness: the content behind the [E2] anchors changed after the skill
+    # was verified. The receipt is "- verified-hash: <16 hex>" (hash of every
+    # watched target, in sorted order). A date alone is not portable: a fresh
+    # clone/checkout gives every file a new mtime, so all anchors looked stale.
+    # Old skills without a hash only WARN -- never FAIL -- until one is added.
+    $verifiedHash = ''
     foreach ($line in $lines) {
-        if ($line -match '^\s*-\s*verified:\s*(\d{4}-\d{2}-\d{2})') {
-            try { $verified = [datetime]::ParseExact($matches[1], 'yyyy-MM-dd', $null) } catch { $verified = $null }
+        if ($line -match '^\s*-\s*verified-hash:\s*([0-9a-fA-F]{16,})') {
+            $verifiedHash = $matches[1].ToLowerInvariant()
             break
         }
     }
-    if (-not $verified) { $verified = (Get-Item -LiteralPath $s.Path).LastWriteTime.Date }
-    $staleList = @()
-    foreach ($t in ($e2Targets | Select-Object -Unique)) {
-        $full = Join-Path $rootPath $t
-        $m = (Get-Item -LiteralPath $full).LastWriteTime.Date
-        if ($m -gt $verified) { $staleList += ($t + ' (' + $m.ToString('yyyy-MM-dd') + ')') }
-    }
-    if ($staleList.Count -gt 0) {
-        $shown = @($staleList | Select-Object -First 3)
-        # Name the exact edit that clears the warning. "refresh the skill" left the
-        # reader guessing whether the date line, the anchors or the body had to
-        # change; only re-reading the code can decide, and the date is the receipt.
-        $fix = 're-read the cited code, then set "- verified: ' + (Get-Date -Format 'yyyy-MM-dd') + '" in ' + $s.Path
-        $detail = "$($s.Name): $($staleList.Count) watched file(s) changed after verified $($verified.ToString('yyyy-MM-dd')): $($shown -join '; ') -- $fix"
-        $skillKey = ($s.Name -replace '^\d+-', '').ToLowerInvariant()
-        if ($recentlyLoaded.ContainsKey($skillKey)) {
-            Add-Result 'stale' 'FAIL' ($detail + ' (loaded in the last 14 days, so the wrong shape is about to be taught)')
-        } else {
-            Add-Result 'stale' 'WARN' $detail
+    $targets = [string[]]@($e2Targets | Select-Object -Unique)
+    # Ordinal sort: the default culture-sensitive sort can order the same path
+    # set differently on zh-CN and en-US runners, which changes the hash.
+    [Array]::Sort($targets, [System.StringComparer]::Ordinal)
+    if ($targets.Count -gt 0) {
+        $sb = New-Object System.Text.StringBuilder
+        foreach ($t in $targets) {
+            # Hash the path with forward slashes so the receipt does not depend
+            # on whether the skill wrote src/Main.java or src\Main.java.
+            $filePart = (($t -split '#')[0]) -replace '\\', '/'
+            $full = Join-Path $rootPath $filePart
+            if (-not (Test-Path -LiteralPath $full)) { continue }
+            $body = [System.IO.File]::ReadAllText($full, [System.Text.Encoding]::UTF8)
+            $body = $body -replace "`r`n", "`n"
+            [void]$sb.Append($filePart)
+            [void]$sb.Append("`n")
+            [void]$sb.Append($body)
+            [void]$sb.Append("`n")
+        }
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($sb.ToString())
+            $currentHash = ([System.BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').ToLowerInvariant()
+            if ($currentHash.Length -gt 16) { $currentHash = $currentHash.Substring(0, 16) }
+        } finally {
+            $sha.Dispose()
+        }
+        if (-not $verifiedHash) {
+            Add-Result 'stale' 'WARN' ("$($s.Name): no verified-hash; staleness cannot be enforced (add '- verified-hash: $currentHash' after re-reading)")
+        } elseif ($currentHash -ne $verifiedHash) {
+            $shown = @($targets | Select-Object -First 3)
+            $fix = 're-read the cited code, then set "- verified: ' + (Get-Date -Format 'yyyy-MM-dd') + '" and "- verified-hash: ' + $currentHash + '" in ' + $s.Path
+            $detail = "$($s.Name): watched file(s) changed since verified-hash $verifiedHash (now $currentHash): $($shown -join '; ') -- $fix"
+            $skillKey = ($s.Name -replace '^\d+-', '').ToLowerInvariant()
+            if ($recentlyLoaded.ContainsKey($skillKey)) {
+                Add-Result 'stale' 'FAIL' ($detail + ' (loaded in the last 14 days, so the wrong shape is about to be taught)')
+            } else {
+                Add-Result 'stale' 'WARN' $detail
+            }
         }
     }
 

@@ -356,23 +356,41 @@ $out = RunVerify
 Check 'verify-harness no longer fails skills-index' (-not ($out -match 'FAIL\]\s+skills-index'))
 Check 'verify-harness reports skills-index PASS' ($out -match '\[PASS\]\s+skills-index')
 
-Step 'stale: a recently loaded skill whose evidence changed fails'
-# The template puts loaded_skills behind a Chinese label and backticks, and the
-# skill key may carry a numeric prefix. Both used to make the FAIL never fire.
+Step 'stale: a content hash, not mtime, decides'
+# A date alone is not portable: a fresh clone gives every file a new mtime, so
+# every anchor looked stale. The skill now carries a hash of the watched content;
+# an old skill with only "- verified:" must WARN, never FAIL.
 $staleDir = New-Skill 'main-dev' 'stale-probe' 'stale-probe'
 $staleFile = Join-Path $staleDir 'SKILL.md'
-Add-Content -LiteralPath $staleFile -Value @('- verified: 2020-01-01', '- [E2] src/Main.java :: proves a watched file') -Encoding UTF8
+Add-Content -LiteralPath $staleFile -Value @('- verified: 2020-01-01', '- verified-hash: 0000000000000000', '- [E2] src/Main.java :: proves a watched file') -Encoding UTF8
 New-Item -ItemType Directory -Force -Path "$proj\.harness\changes\t-stale" | Out-Null
 $lbl = (-join ([char]0x52A0, [char]0x8F7D, [char]0x6280, [char]0x80FD)) + [char]0xFF1A
 $staleSummary = @('# stale probe', '', ('- ' + $lbl + '`loaded_skills: stale-probe`'))
 [System.IO.File]::WriteAllLines("$proj\.harness\changes\t-stale\summary.md", $staleSummary, (New-Object System.Text.UTF8Encoding($false)))
 $g = Invoke-Harness "$proj\scripts\verify-grounding.ps1" @{ Root = $proj } | Out-String
 Check 'loaded + drifted skill fails the stale check' (($LASTEXITCODE -eq 1) -and ($g -match '\[FAIL\]\s+stale'))
+# Compute the same hash verify-grounding uses: "path\ncontent\n" per target.
+$srcBody = [System.IO.File]::ReadAllText((Join-Path $proj 'src\Main.java'), [System.Text.Encoding]::UTF8) -replace "`r`n", "`n"
+$sha = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $rawHash = ([System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("src/Main.java`n" + $srcBody + "`n"))) -replace '-', '').ToLowerInvariant()
+} finally { $sha.Dispose() }
+$targetHash = $rawHash.Substring(0, 16)
 $fixed = @([System.IO.File]::ReadAllLines($staleFile, [System.Text.Encoding]::UTF8) |
-    ForEach-Object { if ($_ -match '^- verified:') { '- verified: ' + (Get-Date -Format 'yyyy-MM-dd') } else { $_ } })
+    ForEach-Object {
+        if ($_ -match '^- verified:') { '- verified: ' + (Get-Date -Format 'yyyy-MM-dd') }
+        elseif ($_ -match '^- verified-hash:') { '- verified-hash: ' + $targetHash }
+        else { $_ }
+    })
 [System.IO.File]::WriteAllLines($staleFile, $fixed, (New-Object System.Text.UTF8Encoding($false)))
 $g = Invoke-Harness "$proj\scripts\verify-grounding.ps1" @{ Root = $proj } | Out-String
 Check 're-verifying clears the stale failure' ($LASTEXITCODE -eq 0)
+# Remove the hash: the old format must degrade to WARN, not FAIL.
+$noHash = @([System.IO.File]::ReadAllLines($staleFile, [System.Text.Encoding]::UTF8) |
+    Where-Object { $_ -notmatch '^- verified-hash:' })
+[System.IO.File]::WriteAllLines($staleFile, $noHash, (New-Object System.Text.UTF8Encoding($false)))
+$g = Invoke-Harness "$proj\scripts\verify-grounding.ps1" @{ Root = $proj } | Out-String
+Check 'old format without a hash only warns' (($LASTEXITCODE -eq 0) -and ($g -match 'no verified-hash') -and (-not ($g -match '\[FAIL\]\s+stale')))
 
 Step 'groundingStrict: an ungrounded skill fails only when switched on'
 $strictCfg = (Get-Content -LiteralPath $fixtureCfgPath -Raw -Encoding UTF8) | ConvertFrom-Json

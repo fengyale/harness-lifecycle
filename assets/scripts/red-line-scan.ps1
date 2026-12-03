@@ -25,6 +25,15 @@
     Only the added lines of the diff are scanned, so a legacy project with
     hundreds of historical violations still gets a usable gate ("block new only").
 
+    The diff is validated before any line is judged:
+      - a hunk that still carries context lines means the diff was not produced
+        with -U0; the scanner FAILs and prints the correct command instead of
+        reporting an existing line as if it were added;
+      - the added line numbers are compared with the index blob; when they do not
+        match, the diff came from the working tree while the scanner reads the
+        index, so line numbers and content describe different files. The scanner
+        FAILs and asks for --cached.
+
   WHOLE-FILE FILTER MODE (every line of the listed files is scanned)
     powershell ... -File scripts\red-line-scan.ps1 -Files a.java,b.kt
     powershell ... -File scripts\red-line-scan.ps1 -Files "src\a.java, src\b.java"
@@ -38,8 +47,9 @@
     scannable files exits 1 -- "0 files scanned" is not a pass.
 
   EXIT CODE
-    0 = clean (or a diff with no added line), 1 = violations found or an
-    explicit file list that resolved to 0 scannable files
+    0 = clean (or a diff with no added line), 1 = violations found, a diff whose
+    mode does not match the index, or an explicit file list that resolved to 0
+    scannable files
 
   NOTE
     Dirs named .harness / .trae are excluded by default: the specification docs
@@ -100,6 +110,16 @@ if ($Rules) {
 
 $rootPath = (Resolve-Path -LiteralPath $Root).Path
 
+# Capture git through .NET, never through the PowerShell pipeline. The pipeline
+# decodes native stdout with [Console]::OutputEncoding, which is GBK on a zh-CN
+# host when an IDE (not a UTF-8 terminal) starts the pre-commit hook. Chinese
+# text then turns to mojibake, so a rule that depends on a Chinese keyword (for
+# example R1's amount words) silently stops matching and the gate lets the
+# commit through. StandardOutputEncoding pins the decode to UTF-8, which is what
+# git writes to a blob.
+$gitExe = (Get-Command git -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (-not $gitExe) { $gitExe = 'git' }
+
 # ---- helpers --------------------------------------------------------------
 function Get-RelPath {
     param([string]$Full)
@@ -132,85 +152,159 @@ function Read-StdinUtf8 {
     return $reader.ReadToEnd()
 }
 
-# Parse "git diff -U0" into path -> set(new line numbers). Only added lines count.
+# Parse a git diff into path -> set(new line numbers), path -> line text, and a
+# context-line counter. ONLY a body line that starts with "+" is an added line:
+# the old parser trusted the @@ header range, so a normal (non -U0) diff made it
+# judge context lines as added and report an existing violation on the wrong
+# line. The header is now used only to seed the new-side counter.
 function Get-AddedLines {
     param([string]$DiffText)
     $map = @{}
+    $text = @{}
     $cur = $null
-    foreach ($line in ($DiffText -split "`n")) {
-        if ($line -match '^diff --git ') { $cur = $null; continue }
+    $newLine = 0
+    $contextLines = 0
+    $inHunk = $false
+    foreach ($rawLine in ($DiffText -split "`n")) {
+        $line = $rawLine.TrimEnd([char]13)
+        if ($line -match '^diff --git ') { $cur = $null; $inHunk = $false; continue }
         if ($line -match '^\+\+\+ "b/(.+)"') {
             $cur = $matches[1].Trim()
             $map[$cur] = New-Object System.Collections.Generic.HashSet[int]
+            $text[$cur] = @{}
+            $inHunk = $false
             continue
         }
         if ($line -match '^\+\+\+ b/(.+)') {
             $cur = $matches[1].Trim()
             $map[$cur] = New-Object System.Collections.Generic.HashSet[int]
+            $text[$cur] = @{}
+            $inHunk = $false
             continue
         }
         if ($line -match '^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@') {
             if (-not $cur) { continue }
-            $start = [int]$matches[1]
-            $count = if ($matches[2]) { [int]$matches[2] } else { 1 }
-            for ($i = 0; $i -lt $count; $i++) { [void]$map[$cur].Add($start + $i) }
+            $newLine = [int]$matches[1]
+            $inHunk = $true
+            continue
+        }
+        if (-not $inHunk -or -not $cur) { continue }
+        if ($line.StartsWith('+')) {
+            [void]$map[$cur].Add($newLine)
+            $text[$cur][$newLine] = $line.Substring(1)
+            $newLine++
+        } elseif ($line.StartsWith('-')) {
+            # old side only; the new-side line counter does not move
+        } elseif ($line.StartsWith(' ')) {
+            $contextLines++
+            $newLine++
         }
     }
-    return $map
+    return [pscustomobject]@{ Added = $map; Text = $text; ContextLines = $contextLines }
+}
+
+# In diff mode read the INDEX blob: hooks diff the index, so the working tree may
+# already differ (git add -p). Line numbers must match the index or they mislead.
+function Get-IndexText {
+    param([string]$Rel)
+    $gitRel = $Rel -replace '\\', '/'
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $gitExe
+        $psi.Arguments = '-C "' + $rootPath + '" show ":' + $gitRel + '"'
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        # Close stdin: outside a repo `git show :path` can fall into an
+        # interactive/no-index path and block on an inherited pipe.
+        $psi.RedirectStandardInput = $true
+        $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        try { $proc.StandardInput.Close() } catch { }
+        $blob = $proc.StandardOutput.ReadToEnd()
+        $null = $proc.StandardError.ReadToEnd()
+        $proc.WaitForExit()
+        if ($proc.ExitCode -eq 0) { return $blob }
+    } catch {
+        # git missing or not startable: caller falls back to the working tree
+    }
+    return $null
+}
+
+# A worktree diff (git diff) has the same shape as a staged diff (git diff
+# --cached), but its line numbers describe the working tree while Get-IndexText
+# reads the index. Comparing every added line with the index blob at the same
+# number catches that mix-up before it is reported as a violation. Returns $null
+# when consistent, otherwise a human-readable reason.
+function Test-DiffMatchesIndex {
+    param($Parsed)
+    foreach ($rel in @($Parsed.Added.Keys)) {
+        $blob = Get-IndexText $rel
+        if ($null -eq $blob) { continue }  # deleted / renamed / intent-to-add
+        $blobLines = @($blob -split "`n")
+        foreach ($n in @($Parsed.Added[$rel])) {
+            $actual = ''
+            if ($n -ge 1 -and $n -le $blobLines.Count) { $actual = $blobLines[$n - 1].TrimEnd([char]13) }
+            $expected = [string]$Parsed.Text[$rel][$n]
+            if ($actual -ne $expected) {
+                return ('diff line ' + $n + ' of ' + $rel + ' does not match the index blob')
+            }
+        }
+    }
+    return $null
+}
+
+function Get-ScanText {
+    param([string]$Rel, [string]$Full)
+    if ($useIndex) {
+        $blob = Get-IndexText $Rel
+        if ($null -ne $blob) { return $blob }
+        # git missing or the path cannot be read from the index: fall back below
+    }
+    return [System.IO.File]::ReadAllText($Full)
 }
 
 $addedLines = $null
 $useIndex = $false
+$scanMode = 'whole-file'
+$scannedAdded = 0
+$rerunCommand = 'powershell -NoProfile -ExecutionPolicy Bypass -File scripts\red-line-scan.ps1 -Root . -Files <comma list>'
+$addedLineLabel = 'n/a (whole-file mode)'
+
 if ($DiffFromStdin -or $DiffFile) {
     $diffText = if ($DiffFile) {
         [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $DiffFile).Path, [System.Text.Encoding]::UTF8)
     } else {
         Read-StdinUtf8
     }
-    $addedLines = Get-AddedLines $diffText
+    $parsed = Get-AddedLines $diffText
+    $addedLines = $parsed.Added
     $useIndex = $true
+    $scanMode = 'diff:index'
+    $rerunCommand = 'git diff --cached -U0 --diff-filter=ACMR --no-color | powershell -NoProfile -ExecutionPolicy Bypass -File scripts\red-line-scan.ps1 -Root . -DiffFromStdin'
+    foreach ($set in @($addedLines.Values)) { $scannedAdded += $set.Count }
+    $addedLineLabel = [string]$scannedAdded + ' (only added lines are judged)'
+
+    $modeError = $null
+    if ($parsed.ContextLines -gt 0) {
+        $modeError = 'the diff still carries context lines (it was not produced with -U0)'
+    } else {
+        $modeError = Test-DiffMatchesIndex $parsed
+    }
+    if ($modeError) {
+        Write-Host ('[FAIL] red-line scan: wrong diff mode -- ' + $modeError) -ForegroundColor Red
+        Write-Host '  scan mode   : diff:index'
+        Write-Host ('  added lines : ' + $scannedAdded + ' parsed, 0 scanned')
+        Write-Host ('  rerun       : ' + $rerunCommand)
+        Write-Host '  note        : -U0 removes context lines; --cached makes line numbers and content come from the same side.'
+        Complete-Harness 1
+    }
+
     if ($addedLines.Count -eq 0) {
         if (-not $Quiet) { Write-Host "[OK] red-line scan passed: no added line in diff" -ForegroundColor Green }
         Complete-Harness 0
     }
     $Files = @($addedLines.Keys)
-}
-
-# In diff mode read the INDEX blob: hooks diff the index, so the working tree may
-# already differ (git add -p). Line numbers must match the index or they mislead.
-#
-# Capture git through .NET, never through the PowerShell pipeline. The pipeline
-# decodes native stdout with [Console]::OutputEncoding, which is GBK on a zh-CN
-# host when an IDE (not a UTF-8 terminal) starts the pre-commit hook. Chinese
-# text then turns to mojibake, so a rule that depends on a Chinese keyword (for
-# example R1's amount words) silently stops matching and the gate lets the
-# commit through. StandardOutputEncoding pins the decode to UTF-8, which is what
-# git writes to a blob.
-$gitExe = (Get-Command git -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-if (-not $gitExe) { $gitExe = 'git' }
-
-function Get-ScanText {
-    param([string]$Rel, [string]$Full)
-    if ($useIndex) {
-        $gitRel = $Rel -replace '\\', '/'
-        try {
-            $psi = New-Object System.Diagnostics.ProcessStartInfo
-            $psi.FileName = $gitExe
-            $psi.Arguments = '-C "' + $rootPath + '" show ":' + $gitRel + '"'
-            $psi.UseShellExecute = $false
-            $psi.RedirectStandardOutput = $true
-            $psi.RedirectStandardError = $true
-            $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
-            $proc = [System.Diagnostics.Process]::Start($psi)
-            $blob = $proc.StandardOutput.ReadToEnd()
-            $null = $proc.StandardError.ReadToEnd()
-            $proc.WaitForExit()
-            if ($proc.ExitCode -eq 0) { return $blob }
-        } catch {
-            # git missing or not startable: fall back to the working tree below
-        }
-    }
-    return [System.IO.File]::ReadAllText($Full)
 }
 
 if ($FilesFromStdin) {
@@ -387,6 +481,14 @@ foreach ($group in ($violations | Group-Object Rule)) {
     Write-Host ""
 }
 
+# The three lines below are the task book: which mode judged the change, how
+# many added lines were actually scanned, and the exact command to re-run. A
+# violation on a file this task does not own is usually a staged change from
+# another session -- confirm before editing it.
+Write-Host ('scan mode   : ' + $scanMode)
+Write-Host ('added lines : ' + $addedLineLabel)
+Write-Host ('rerun       : ' + $rerunCommand)
+Write-Host 'note: if a listed file is not part of this task, confirm its staged content with other sessions on this repository before committing.'
 Write-Host "Red lines are zero-tolerance: STOP -> FIX -> re-verify from the affected stage." -ForegroundColor Red
 Write-Host "(See AGENTS.md 'red lines' and the encoding spec's 'red line summary'.)"
 Complete-Harness 1

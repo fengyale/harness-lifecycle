@@ -407,6 +407,32 @@ if ($looseOut -notmatch '\[WARN\] review_ledger') { Write-Host "NON-STRICT MODE 
 $l1Text = $noTable -replace '(?m)(?<![A-Za-z0-9_\-])flow:[^\r\n]*', 'flow: L1'
 Set-Content -LiteralPath (Join-Path $reviewDir 'summary.md') -Value $l1Text -Encoding UTF8
 if ((Invoke-ReviewProbe 'review') -ne 0) { Write-Host "L1 WAS NOT SKIPPED BY THE REVIEW STAGE" -ForegroundColor Red; $script:fail++ }
+
+# A P1 may stay unfixed at the review stage; only final rejects it. The error
+# must say so, otherwise "cannot end as" reads like a review-stage rule and the
+# agent marks the finding fixed just to pass.
+$openDir = Join-Path $proj '.harness\changes\review-open'
+New-Item -ItemType Directory -Force -Path $openDir | Out-Null
+$openSummary = @(
+    '# open finding',
+    '',
+    '- 评审人：expert-reviewer',
+    '- 六维结论：结构 通过 / 红线 通过 / 性能 通过 / 安全 通过 / 一致性 通过 / 可测性 通过',
+    '',
+    '## 评审结论',
+    '',
+    '| 严重度 | 范围 | 状态 | 指纹 | 问题 | 证据 | 处置 |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+    '| P1 | 本次 | 未修 | demo-open | pending | demo.java:1 | - |'
+) -join "`r`n"
+Set-Content -LiteralPath (Join-Path $openDir 'summary.md') -Value $openSummary -Encoding UTF8
+$openReview = Invoke-Harness "$proj\scripts\check-summary.ps1" @{ Root = $proj; Feature = 'review-open'; Stage = 'review' } | Out-String
+if ($LASTEXITCODE -ne 0) { Write-Host "REVIEW STAGE REJECTED AN UNFIXED P1" -ForegroundColor Red; Write-Host $openReview; $script:fail++ }
+$openFinal = Invoke-Harness "$proj\scripts\check-summary.ps1" @{ Root = $proj; Feature = 'review-open'; Stage = 'final' } | Out-String
+if (($LASTEXITCODE -ne 1) -or ($openFinal -notmatch 'review stage may leave P1')) {
+    Write-Host "FINAL DID NOT EXPLAIN THE UNFIXED-P1 RULE" -ForegroundColor Red; Write-Host $openFinal; $script:fail++
+}
+Remove-Item -LiteralPath $openDir -Recurse -Force
 Remove-Item -LiteralPath $reviewDir -Recurse -Force
 
 Step 'reviews.md aggregates the same fingerprint across tasks'
@@ -586,12 +612,17 @@ $ranCount = ([regex]::Matches($out10ok, [regex]::Escape('[lesson-check] running 
 if ($LASTEXITCODE -ne 0) { Write-Host "STAGE 10 BLOCKED ON A PASSING LESSON CHECK" -ForegroundColor Red; $script:fail++ }
 elseif ($ranCount -ne 1) { Write-Host "SHARED CHECK FILE RAN $ranCount TIME(S), EXPECTED 1" -ForegroundColor Red; $script:fail++ }
 else { Write-Host 'ok: stage 10 runs a shared stage10 check exactly once' }
-# Runtime side 2: a stage10-mounted check that exits 1 must block stage 10.
+# Runtime side 2: a stage10-mounted check that exits 1 must block stage 10, and
+# the promoted line's expect= must be surfaced so the fix task is concrete.
+$lp = Get-Content "$proj\.harness\lessons-promoted.txt" -Raw -Encoding UTF8
+$lp = $lp -replace '(?m)^dup-lesson ::([^\r\n]*)', 'dup-lesson ::$1 :: expect=.harness/rules/x.md#gate-all'
+Set-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value $lp.TrimEnd() -Encoding UTF8
 Set-Content -LiteralPath "$proj\scripts\check-dup.ps1" -Value @('# lesson: dup-lesson', '# lesson: dup-lesson-two', '# fails-when: always red in this scenario', 'exit 1') -Encoding ASCII
 $out10 = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '10'; Feature = 'demo' } | Out-String
 if ($LASTEXITCODE -ne 1) { Write-Host "STAGE 10 IGNORED A FAILING stage10-MOUNTED LESSON CHECK" -ForegroundColor Red; $script:fail++ }
 elseif ($out10 -notmatch 'lesson check failed') { Write-Host "STAGE 10 FAILED WITHOUT NAMING THE LESSON CHECK" -ForegroundColor Red; $script:fail++ }
-else { Write-Host 'ok: stage 10 runs stage10-mounted lesson checks' }
+elseif ($out10 -notmatch 'expected \.harness/rules/x\.md') { Write-Host "STAGE 10 DID NOT PRINT THE EXPECTED SNIPPET" -ForegroundColor Red; $script:fail++ }
+else { Write-Host 'ok: stage 10 runs stage10-mounted lesson checks and names the expectation' }
 # Restore the passing check and the single-lesson fixture so later steps stay green.
 Set-Content -LiteralPath "$proj\scripts\check-dup.ps1" -Value @('# lesson: dup-lesson', '# fails-when: a summary records the same lesson id twice and this suite must exit 1', 'exit 0') -Encoding ASCII
 $lp = Get-Content "$proj\.harness\lessons-promoted.txt" -Raw -Encoding UTF8
@@ -600,6 +631,30 @@ Set-Content -LiteralPath "$proj\.harness\lessons-promoted.txt" -Value $lp.TrimEn
 $small = Get-Content "$proj\.harness\changes\_small.md" -Raw -Encoding UTF8
 $small = $small -replace '(?m)^\|[^\r\n]*dup-lesson-two[^\r\n]*\r?\n?', ''
 Set-Content -LiteralPath "$proj\.harness\changes\_small.md" -Value $small.TrimEnd() -Encoding UTF8
+
+Step 'promote-pattern names the expected snippet'
+$patDir = "$proj\.harness\patterns"
+New-Item -ItemType Directory -Force -Path $patDir | Out-Null
+Set-Content -LiteralPath "$patDir\p1.md" -Value @(
+    'id: p1',
+    'stack: java',
+    'symptom: rule drifted',
+    'projects: 2',
+    'where: .harness/rules/x.md',
+    'pattern: gate-all',
+    '',
+    '## 模式',
+    'body',
+    '## 反例',
+    'bad',
+    '## 证据',
+    'e1'
+) -Encoding UTF8
+$ppOut = & powershell -NoProfile -ExecutionPolicy Bypass -File "$proj\scripts\promote-pattern.ps1" -Root $proj -Force 2>&1 | Out-String
+if (($LASTEXITCODE -eq 0) -and ($ppOut -match 'expect=\.harness/rules/x\.md#gate-all')) {
+    Write-Host 'ok: a promotable candidate prints an expect= line'
+} else { Write-Host 'BAD: promote-pattern did not print expect=' -ForegroundColor Red; Write-Host $ppOut; $script:fail++ }
+Remove-Item -LiteralPath $patDir -Recurse -Force
 
 Step 'sql_review: a pass verdict cannot hide unverified layers'
 $sumPath = "$proj\.harness\changes\demo\summary.md"
@@ -768,7 +823,7 @@ if ($encSwitched) {
         [System.IO.File]::WriteAllLines("$proj\src\Fee.java", $feeLines, (New-Object System.Text.UTF8Encoding($false)))
         git -C $proj add src/Fee.java
         $gbkDiff = Join-Path $proj 'gbk.diff'
-        $gbkDiffText = "diff --git a/src/Fee.java b/src/Fee.java`nnew file mode 100644`n--- /dev/null`n+++ b/src/Fee.java`n@@ -0,0 +1,3 @@`n"
+        $gbkDiffText = "diff --git a/src/Fee.java b/src/Fee.java`nnew file mode 100644`n--- /dev/null`n+++ b/src/Fee.java`n@@ -0,0 +1,3 @@`n+public class Fee {`n+    private double 金额;`n+}`n"
         [System.IO.File]::WriteAllText($gbkDiff, $gbkDiffText, (New-Object System.Text.UTF8Encoding($false)))
         $gbkOut = Invoke-Harness "$proj\scripts\red-line-scan.ps1" @{ Root = $proj; DiffFile = $gbkDiff } | Out-String -Width 4096
         if ($LASTEXITCODE -ne 1) { Write-Host "GBK CONSOLE: CHINESE-KEYWORD RULE MISSED (exit $LASTEXITCODE)" -ForegroundColor Red; $script:fail++ }
@@ -781,6 +836,89 @@ if ($encSwitched) {
         if (Test-Path -LiteralPath "$proj\src") { Remove-Item -LiteralPath "$proj\src" -Recurse -Force }
     }
 }
+
+# --- A1: a diff-mode mismatch must be rejected before it is reported as a
+# violation. The old parser trusted the @@ range, so a non -U0 diff judged
+# context lines as added, and a worktree diff carried worktree line numbers
+# while the scanner read the index blob.
+Step 'red-line-scan rejects a diff without -U0'
+$rlProj = Join-Path $TestRoot 'redline'
+New-Item -ItemType Directory -Force -Path $rlProj | Out-Null
+Copy-Item "$pkg\assets\scripts" "$rlProj\scripts" -Recurse
+git -C $rlProj init -q
+git -C $rlProj config user.email t@t.t
+git -C $rlProj config user.name t
+$rlUtf8 = New-Object System.Text.UTF8Encoding($false)
+# line 6 is a stock @Autowired violation; the change below it is harmless
+$demoHead = @('class Demo {', '  private int a1;', '  private int a2;', '  private int a3;', '  private int a4;', '  @Autowired private Svc svc;', '}')
+[System.IO.File]::WriteAllLines("$rlProj\Demo.java", $demoHead, $rlUtf8)
+git -C $rlProj add Demo.java
+git -C $rlProj commit -q -m base
+Add-Content -LiteralPath "$rlProj\Demo.java" -Value '  private int a5;' -Encoding ASCII
+git -C $rlProj add Demo.java
+$ctxDiff = (& git -C $rlProj --no-pager diff --cached 2>&1) -join "`n"
+$ctxOut = ($ctxDiff | & powershell -NoProfile -ExecutionPolicy Bypass -File "$rlProj\scripts\red-line-scan.ps1" -Root $rlProj -DiffFromStdin 2>&1 | Out-String)
+$ctxCode = $LASTEXITCODE
+if ($ctxCode -ne 1) { Write-Host "NON-U0 DIFF WAS NOT REJECTED: exit $ctxCode" -ForegroundColor Red; $script:fail++ }
+if ($ctxOut -notmatch 'wrong diff mode') { Write-Host "NON-U0 DIFF DID NOT NAME THE MODE" -ForegroundColor Red; Write-Host $ctxOut; $script:fail++ }
+if ($ctxOut -match 'Demo\.java:6') { Write-Host "NON-U0 DIFF STILL BLAMED THE CONTEXT LINE" -ForegroundColor Red; Write-Host $ctxOut; $script:fail++ }
+$u0Diff = (& git -C $rlProj --no-pager diff --cached -U0 2>&1) -join "`n"
+$u0Out = ($u0Diff | & powershell -NoProfile -ExecutionPolicy Bypass -File "$rlProj\scripts\red-line-scan.ps1" -Root $rlProj -DiffFromStdin 2>&1 | Out-String)
+$u0Code = $LASTEXITCODE
+if ($u0Code -ne 0) { Write-Host "U0 DIFF WAS REJECTED: exit $u0Code" -ForegroundColor Red; Write-Host $u0Out; $script:fail++ }
+
+Step 'red-line-scan rejects a worktree diff read against the index'
+git -C $rlProj reset --hard -q
+$head7 = @('class Demo {', '  private int a1;', '  private int a2;', '  private int a3;', '  private int a4;', '  private int a5;', '  @Autowired private Svc svc;', '}')
+[System.IO.File]::WriteAllLines("$rlProj\Demo.java", $head7, $rlUtf8)
+git -C $rlProj add Demo.java
+git -C $rlProj commit -q -m head7
+$workTree = @('// pad1', '// pad2', '// pad3', '// pad4', '// pad5', '// pad6') + $head7
+[System.IO.File]::WriteAllLines("$rlProj\Demo.java", $workTree, $rlUtf8)
+$wtDiff = (& git -C $rlProj --no-pager diff -U0 -- Demo.java 2>&1) -join "`n"
+$wtOut = ($wtDiff | & powershell -NoProfile -ExecutionPolicy Bypass -File "$rlProj\scripts\red-line-scan.ps1" -Root $rlProj -DiffFromStdin 2>&1 | Out-String)
+$wtCode = $LASTEXITCODE
+if ($wtCode -ne 1) { Write-Host "WORKTREE DIFF WAS NOT REJECTED: exit $wtCode" -ForegroundColor Red; $script:fail++ }
+if ($wtOut -notmatch 'does not match the index') { Write-Host "WORKTREE DIFF DID NOT NAME THE INDEX MISMATCH" -ForegroundColor Red; Write-Host $wtOut; $script:fail++ }
+if ($wtOut -match 'Demo\.java:7') { Write-Host "WORKTREE DIFF STILL BLAMED THE INDEX LINE" -ForegroundColor Red; Write-Host $wtOut; $script:fail++ }
+git -C $rlProj add Demo.java
+$stagedDiff = (& git -C $rlProj --no-pager diff --cached -U0 -- Demo.java 2>&1) -join "`n"
+$stagedOut = ($stagedDiff | & powershell -NoProfile -ExecutionPolicy Bypass -File "$rlProj\scripts\red-line-scan.ps1" -Root $rlProj -DiffFromStdin 2>&1 | Out-String)
+$stagedCode = $LASTEXITCODE
+if ($stagedCode -ne 0) { Write-Host "STAGED U0 DIFF WAS REJECTED: exit $stagedCode" -ForegroundColor Red; Write-Host $stagedOut; $script:fail++ }
+
+Step 'red-line-scan python twin has the same mode guards'
+$pyHost = $null
+if (Get-Command python3 -ErrorAction SilentlyContinue) { $pyHost = 'python3' }
+elseif (Get-Command python -ErrorAction SilentlyContinue) { $pyHost = 'python' }
+if (-not $pyHost) {
+    Write-Host 'SKIP: no python3/python on PATH'
+} else {
+    $pyCtx = ($ctxDiff | & $pyHost "$rlProj\scripts\red-line-scan.py" --root $rlProj --diff-from-stdin 2>&1 | Out-String)
+    $pyCtxCode = $LASTEXITCODE
+    if ($pyCtxCode -ne 1 -or $pyCtx -notmatch 'wrong diff mode') { Write-Host "PY: NON-U0 DIFF NOT REJECTED" -ForegroundColor Red; Write-Host $pyCtx; $script:fail++ }
+    git -C $rlProj reset --hard -q
+    $pyWt = ($wtDiff | & $pyHost "$rlProj\scripts\red-line-scan.py" --root $rlProj --diff-from-stdin 2>&1 | Out-String)
+    $pyWtCode = $LASTEXITCODE
+    if ($pyWtCode -ne 1 -or $pyWt -notmatch 'does not match the index') { Write-Host "PY: WORKTREE DIFF NOT REJECTED" -ForegroundColor Red; Write-Host $pyWt; $script:fail++ }
+    # The .py twin must fail closed on an explicit empty list exactly like .ps1.
+    $pyNone = (& $pyHost "$rlProj\scripts\red-line-scan.py" --root $rlProj --files missing1.java missing2.java 2>&1 | Out-String)
+    $pyNoneCode = $LASTEXITCODE
+    if ($pyNoneCode -ne 1 -or $pyNone -notmatch '\[FAIL\]') { Write-Host "PY: EXPLICIT EMPTY LIST DID NOT FAIL CLOSED" -ForegroundColor Red; Write-Host $pyNone; $script:fail++ }
+}
+
+Step 'verify-harness tracks the scanner and the hook installer'
+# A project can have the old four core files committed and still lose the two
+# files that make the gate real. The tracked check must name them.
+$trProj = Join-Path $TestRoot 'tracked'
+New-Item -ItemType Directory -Force -Path $trProj | Out-Null
+Copy-Item "$pkg\assets\scripts" "$trProj\scripts" -Recurse
+Copy-Item "$pkg\assets\AGENTS.md" "$trProj\AGENTS.md"
+git -C $trProj init -q
+$trOut = Invoke-Harness "$trProj\scripts\verify-harness.ps1" @{ Root = $trProj } | Out-String
+if (($trOut -match '\[WARN\]\s+tracked') -and ($trOut -match 'red-line-scan\.ps1') -and ($trOut -match 'install-git-hooks\.ps1')) {
+    Write-Host 'ok: the tracked-core warning names both gate files'
+} else { Write-Host 'BAD: tracked-core warning did not name both gate files' -ForegroundColor Red; Write-Host $trOut; $script:fail++ }
 
 Step 'uninstall removes all three hooks'
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$proj\scripts\uninstall-harness.ps1" -Root $proj | Out-Null

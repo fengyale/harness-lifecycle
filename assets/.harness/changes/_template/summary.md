@@ -25,6 +25,7 @@
 - 加载技能：`loaded_skills: <request-analysis, coding-skill>`（记录**全流程**加载过的技能；收尾前再核一次，中后段的 `sql-review` / `expert-reviewer` / 评审子智能体也要补上。列出的技能必须真实存在于 `.harness/skills/`，否则 `check-summary` 会 WARN；项目已安装的 core 技能 `request-analysis` / `coding-skill` / `expert-reviewer` 在阶段 10 应出现在列表，确实跳过就写 `load_skip_reason`。每次真正调用技能时用 `scripts\record-skill.ps1 -Skill <名>` 记一条，阶段 10 会对「声明但没有调用记录」的技能报 WARN）
 - 未加载技能原因：`load_skip_reason: <一句话；loaded_skills 为 none 时必填>`
 - 触及模块：`touched_modules: <module1, module2>`
+- 触及模块来源：`touched_modules_source: manual`（harness-start 从 plan 建议预填时写 plan；手填或 -Modules 写 manual。plan 来源只把「模块命令缺失」降为 WARN，真实编译失败仍 FAIL）
 - 流程档位：`flow: <L2|L3>`（L2 标准 / L3 完整，判据见 `.harness/rules/开发流程规范.md` 第 1.1 节；L1 不建本文件，只写 `_small.md`）
 
 > 这一段和下面三节一起过 `-Stage initial`：**功能点与验收标准 / 影响面（或技术变更清单）/ 任务拆分**必须是真的内容，留模板占位符（`<…>`）会直接失败。只填字段不填这三节，等于没做需求分析。
@@ -36,6 +37,7 @@
 - 纠正次数：`corrections: <N>`（收尾时按实际填；不是先写 0 再改，写之前在对话里数一遍）
 - 实现层纠正：`impl_corrections: <N>`（属于实现细节的纠正数；没有就填 0，不能大于 `corrections`）
 - 交付状态：`delivery_status: <已交付未提交|已提交未部署|已部署|不适用>`（终态用它表达「没部署 / 不适用」，不要留空；写 `已部署` 时部署记录必须有至少一行真实内容。`不适用` 只给不会上线的改动（纯文档 / investigation / 被否决方案）；L2/L3 代码改动合并后至少写 `已提交未部署`，部署发生在收尾后的，上线后回写）
+- 收尾验证：`stage-gate.ps1 -All -Feature <特性名>`（不是单阶段；单跑某个 `-Stage` 只证明那一阶段）
 - 测试跳过原因：`test_skip_reason: <没有可执行测试命令时必填一句话；有测试命令写 ->`（阶段 5/7 无测试命令或 `touched_modules: none` 时，没有这句话会 FAIL；写 `-` / `n/a` / `无` 不算原因，仍 FAIL）
 - 跨仓记录：`linked_records: <repo:path 或 URL，多个用逗号分隔；无跨仓记录写 ->`（每个仓库各留一份 summary，这里指向另一个仓库的记录；门禁不校验对方仓库是否存在）
 

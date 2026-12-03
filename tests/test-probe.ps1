@@ -256,6 +256,16 @@ try {
     Check 'second run adds no .json from its own draft' (-not ($ext2 -contains '.json'))
     Check 'extension histogram is stable' (((@($ext1 | Sort-Object) -join ',')) -eq ((@($ext2 | Sort-Object) -join ',')))
 
+    Write-Host '=== multi-module install report ===' -ForegroundColor Cyan
+    # The install report names detected modules so a missing AGENTS.md command
+    # row is noticed before stage 3 turns it into a red gate.
+    $mmProj = Join-Path $TestRoot 'mmproj'
+    Put-File (Join-Path $mmProj 'module-a\pom.xml') @('<project></project>')
+    Put-File (Join-Path $mmProj 'module-b\src\main\java\com\demo\A.java') @('class A { }')
+    $mmRun = Run-Probe -TargetRoot $mmProj -OutArg 'baseline'
+    Check 'multi-module probe exits 0' ($mmRun.Code -eq 0)
+    Check 'multi-module probe names the module hint' (($mmRun.Text -match 'modules\s*:') -and ($mmRun.Text -match 'module-a') -and ($mmRun.Text -match 'module-b'))
+
 } finally {
     if (Test-Path -LiteralPath $TestRoot) { Remove-Item -LiteralPath $TestRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

@@ -992,6 +992,8 @@ if (Test-Path -LiteralPath $promotedPath) {
                 $gate = $g.Groups[1].Value.ToLowerInvariant()
                 # gate= is a declaration, not the label; keep the label readable.
                 $checkLabel = ($tail -replace [regex]::Escape($g.Value), '').Trim(' ', ':', ';').Trim()
+                # expect= is metadata for the stage10 failure message, not a label.
+                $checkLabel = ($checkLabel -replace '(?i)(?:^|\s)expect=.+$', '').Trim(' ', ':', ';').Trim()
             } else {
                 $checkLabel = $tail
             }

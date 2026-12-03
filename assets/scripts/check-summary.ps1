@@ -732,7 +732,7 @@ function Assert-ReviewLedger {
             elseif ($sev -eq 'P1') { $finalList = @(Get-ReviewList 'p1FinalStatuses') }
             elseif ($sev -eq 'P2') { $finalList = @(Get-ReviewList 'p2FinalStatuses') }
             if ($finalList.Count -gt 0 -and $finalList -notcontains $status) {
-                Add-Fail 'review_ledger' ("$sev cannot end as '$status'; allowed: " + ($finalList -join ', '))
+                Add-Fail 'review_ledger' ("$sev cannot end as '$status'; allowed: " + ($finalList -join ', ') + " -- the review stage may leave P1 unfixed; final is where it must be dispositioned")
             }
             if (Test-Placeholder $disposition) {
                 Add-Fail 'review_ledger' 'every finding needs a disposition at close-out (fixed / where it moved / why accepted)'

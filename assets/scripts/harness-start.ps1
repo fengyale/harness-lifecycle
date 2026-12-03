@@ -55,6 +55,9 @@ param(
     [switch]$SkipPlan,
     [switch]$SkipPreflight,
     [switch]$Investigation,
+    # Resume view: default runs only stage 1 (cheap). -ResumeFull also runs
+    # stage-gate -All, which may run compile/test commands.
+    [switch]$ResumeFull,
     [switch]$SelfTest
 )
 
@@ -81,9 +84,15 @@ function Get-GitDir {
 
 # Replace only the template slots, never the surrounding prose.
 function Set-SummaryPrefill {
-    param([string]$Text, [string]$FlowValue, [string]$ModulesValue)
+    param([string]$Text, [string]$FlowValue, [string]$ModulesValue, [string]$ModulesSource)
     $t = $Text -replace '(?m)(?<![A-Za-z0-9_\-])flow:\s*<[^>\r\n]*>', ('flow: ' + $FlowValue)
     $t = $t -replace '(?m)(?<![A-Za-z0-9_\-])touched_modules:\s*<[^>\r\n]*>', ('touched_modules: ' + $ModulesValue)
+    # Provenance lets stage-gate tell a plan guess from a confirmed list. A plan
+    # guess only downgrades "module command missing" to WARN; a command that
+    # really ran and failed still blocks.
+    if ($ModulesSource) {
+        $t = $t -replace '(?m)(?<![A-Za-z0-9_\-])touched_modules_source:\s*manual', ('touched_modules_source: ' + $ModulesSource)
+    }
     return $t
 }
 
@@ -93,6 +102,95 @@ function Get-ModulesValue {
     $items = @($ModulesText -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     if ($items.Count -eq 0) { return 'none' }
     return ($items -join ', ')
+}
+
+# Resume view: writes no state. By default it runs only stage 1 (no compile or
+# test command); -ResumeFull additionally runs stage-gate -All. A resume state
+# file would recreate the problem this view is meant to solve.
+function Show-ResumeSummary {
+    param([string]$RootPath, [string]$FeatureName, [string]$SummaryPath, [switch]$Full)
+    Write-Host ''
+    Write-Host '--- resume (read-only summary) ---' -ForegroundColor Cyan
+    $gitDir = Get-GitDir $RootPath
+    $marker = if ($gitDir) { Join-Path $gitDir 'harness-task-started' } else { $null }
+    if ($marker -and (Test-Path -LiteralPath $marker)) {
+        $mf = @{}
+        foreach ($line in [System.IO.File]::ReadAllLines($marker, [System.Text.Encoding]::UTF8)) {
+            if ($line -match '^([^=]+)=(.*)$') { $mf[$matches[1]] = $matches[2] }
+        }
+        Write-Host ('[resume] marker: feature=' + $mf['feature'] + ' flow=' + $mf['flow'])
+    } else {
+        Write-Host '[resume] marker: none'
+    }
+    if ($SummaryPath -and (Test-Path -LiteralPath $SummaryPath)) {
+        $text = [System.IO.File]::ReadAllText($SummaryPath, [System.Text.Encoding]::UTF8)
+        $fields = @()
+        foreach ($pair in @(
+            @{ Name = 'flow'; Rx = '(?m)(?<![A-Za-z0-9_\-])flow:\s*`?\s*(L[0-3])' },
+            @{ Name = 'loaded_skills'; Rx = '(?m)(?<![A-Za-z0-9_\-])loaded_skills:\s*`?([^\r\n`]+)' },
+            @{ Name = 'touched_modules'; Rx = '(?m)(?<![A-Za-z0-9_\-])touched_modules:\s*`?([^\r\n`]+)' }
+        )) {
+            $m = [regex]::Match($text, $pair.Rx)
+            $val = if ($m.Success) { $m.Groups[1].Value.Trim() } else { 'empty' }
+            if ($val -match '^<') { $val = 'empty' }
+            $fields += ($pair.Name + '=' + $val)
+        }
+        $acceptance = 'empty'
+        if ($text -match '(?m)^\| F1 \|([^\r\n]*)\|') {
+            if (($matches[1] -replace '[|\s]', '') -notmatch '<') { $acceptance = 'filled' }
+        }
+        # The impact section is filled when its module/interface lines are real.
+        # Chinese labels are matched by code point so this file stays pure ASCII.
+        $impact = 'empty'
+        if ($text -match '(?m)^- (\u6A21\u5757|\u63A5\u53E3|\u6570\u636E)\s*[:\uFF1A]\s*<') {
+            $impact = 'empty'
+        } elseif ($text -match '(?m)^- (\u6A21\u5757|\u63A5\u53E3|\u6570\u636E)\s*[:\uFF1A]') {
+            $impact = 'filled'
+        }
+        $tasks = 'empty'
+        if ($text -match '(?m)^\| 1 \|([^\r\n]*)\|') {
+            if (($matches[1] -replace '[|\s]', '') -notmatch '<') { $tasks = 'filled' }
+        }
+        Write-Host ('[resume] summary: ' + ($fields -join ' | ') + ' | acceptance=' + $acceptance + ' | impact=' + $impact + ' | tasks=' + $tasks)
+    }
+    $gate = Join-Path $RootPath 'scripts\stage-gate.ps1'
+    if (-not (Get-GitDir $RootPath)) {
+        Write-Host '[resume] not a git repository; the stage gate is skipped (run git init first)'
+    } elseif (Test-Path -LiteralPath $gate) {
+        if ($Full) {
+            Write-Host '[resume] stage-gate -All (may compile/test):' -ForegroundColor DarkGray
+            $allOut = @(& $PS -NoProfile -ExecutionPolicy Bypass -File $gate -Root $RootPath -Feature $FeatureName -All 2>&1 | ForEach-Object { "$_" })
+            $allCode = $LASTEXITCODE
+            $firstFail = @($allOut | Where-Object { $_ -match '\[FAIL\]' } | Select-Object -First 1)
+            $state = if ($allCode -eq 0) { 'OPEN' } else { 'BLOCKED' }
+            Write-Host ('[resume] stage-gate -All: ' + $state + ' (exit ' + $allCode + ')')
+            if ($firstFail.Count -gt 0) { Write-Host ('[resume] first FAIL: ' + $firstFail[0]) -ForegroundColor Yellow }
+            if ($allCode -eq 0) {
+                Write-Host '[resume] next: the record is complete; continue the task or close it out'
+            } else {
+                Write-Host ('[resume] next: fix the first FAIL, then re-run: powershell -File scripts\stage-gate.ps1 -All -Feature ' + $FeatureName)
+            }
+        } else {
+            # Default: stage 1 only. It reads the record and runs no build/test,
+            # so a second "continue" does not trigger a multi-minute rebuild.
+            Write-Host '[resume] stage-gate -Stage 1 (cheap; -All is left to close-out):' -ForegroundColor DarkGray
+            $s1Out = @(& $PS -NoProfile -ExecutionPolicy Bypass -File $gate -Root $RootPath -Feature $FeatureName -Stage 1 2>&1 | ForEach-Object { "$_" })
+            $s1Code = $LASTEXITCODE
+            $s1Fail = @($s1Out | Where-Object { $_ -match '\[FAIL\]' } | Select-Object -First 1)
+            $s1State = if ($s1Code -eq 0) { 'OPEN' } else { 'BLOCKED' }
+            Write-Host ('[resume] stage 1: ' + $s1State + ' (exit ' + $s1Code + ')')
+            if ($s1Fail.Count -gt 0) { Write-Host ('[resume] first FAIL: ' + $s1Fail[0]) -ForegroundColor Yellow }
+            Write-Host ('[resume] close-out: powershell -File scripts\stage-gate.ps1 -All -Feature ' + $FeatureName)
+            if ($s1Code -eq 0) {
+                Write-Host '[resume] next: continue the task; run -All when the record is ready to close'
+            } else {
+                Write-Host '[resume] next: fix the first FAIL above, then continue'
+            }
+        }
+    } else {
+        Write-Host '[resume] stage-gate.ps1 not found; cannot compute the gate result'
+    }
+    Write-Host '--- end of resume ---' -ForegroundColor Cyan
 }
 
 # A feature name becomes a directory name, so it must stay inside
@@ -510,7 +608,8 @@ function Invoke-Start {
             return 1
         }
         $text = [System.IO.File]::ReadAllText($template, [System.Text.Encoding]::UTF8)
-        $text = Set-SummaryPrefill -Text $text -FlowValue $effectiveFlow -ModulesValue $modulesValue
+        $modulesSourceValue = if ($modulesSource -eq 'plan hint') { 'plan' } else { 'manual' }
+        $text = Set-SummaryPrefill -Text $text -FlowValue $effectiveFlow -ModulesValue $modulesValue -ModulesSource $modulesSourceValue
         if ($Investigation) { $text = Add-InvestigationFields -Text $text }
         $dir = Split-Path -Parent $summaryPath
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
@@ -528,6 +627,7 @@ function Invoke-Start {
         }
     } else {
         Write-Host ('[KEEP] existing record not overwritten: ' + $summaryPath) -ForegroundColor DarkGray
+        Show-ResumeSummary -RootPath $RootPath -FeatureName $FeatureName -SummaryPath $summaryPath -Full:$ResumeFull
     }
 
     # ------------------------------------------------------------- 3 stage 1
@@ -769,6 +869,16 @@ function Invoke-StartSelfTest {
         Assert-Case 'marker records the feature' ($mText -match '(?m)^feature=demo$')
         Assert-Case 'marker records the flow' ($mText -match '(?m)^flow=L2$')
         Assert-Case 'marker records a timestamp' ($mText -match '(?m)^at=\d{4}-\d{2}-\d{2}T')
+        # A second "continue" must show read-only progress instead of re-exploring.
+        # It writes nothing: the resume view only reads the marker, the record and
+        # the current -All result.
+        $beforeResume = [System.IO.File]::ReadAllText($sp, [System.Text.Encoding]::UTF8)
+        $resumeLines = @(Invoke-Start -RootPath $tmp -FeatureName 'demo' -FlowValue 'L2' -ModulesText 'a,b' -NoPlan 6>&1)
+        $resumeCode = [int]($resumeLines[-1])
+        $resumeLog = ($resumeLines | ForEach-Object { "$_" }) -join "`n"
+        Assert-Case 'a second start keeps the existing record' ($resumeCode -eq 0 -and $resumeLog -match '\[KEEP\]')
+        Assert-Case 'a second start prints a resume summary' ($resumeLog -match '\[resume\] marker:' -and $resumeLog -match '\[resume\] stage 1:' -and $resumeLog -match 'close-out:')
+        Assert-Case 'a second start does not overwrite the record' ([System.IO.File]::ReadAllText($sp, [System.Text.Encoding]::UTF8) -eq $beforeResume)
         # The attribution pointer is written by the same successful start. Without
         # it, a task that never re-runs check-summary leaves every source commit
         # unattributed (metrics reported 12 such commits in a real project).

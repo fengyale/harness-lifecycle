@@ -879,6 +879,18 @@ if ($out -match 'no compile/test command for module module-b') {
     Write-Host 'ok: the missing-module failure names module-b'
 } else { Write-Host 'BAD: missing module-b row not reported' -ForegroundColor Red; $fail++ }
 
+# A module list prefilled from the plan is a keyword guess, not a confirmed
+# decision: a missing row is a WARN so stage 3/5/7 do not turn a guess into a
+# red gate. A command that really ran and failed still blocks (tested above).
+$planSum = $tpl -replace '(?m)(?<![A-Za-z0-9_\-])touched_modules:[^\r\n]*', 'touched_modules: module-b'
+$planSum = $planSum -replace '(?m)(?<![A-Za-z0-9_\-])touched_modules_source:[^\r\n]*', 'touched_modules_source: plan'
+[System.IO.File]::WriteAllText("$mm\.harness\changes\demo\summary.md", $planSum, (New-Object System.Text.UTF8Encoding($false)))
+$outPlan = Invoke-Harness $gate @{ Root = $mm; Stage = '3'; Feature = 'demo' } | Out-String
+Expect 'plan-suggested missing module row is a WARN' $LASTEXITCODE 0
+if ($outPlan -match 'plan-suggested modules') {
+    Write-Host 'ok: plan-sourced touched_modules downgrades a missing row to WARN'
+} else { Write-Host 'BAD: plan-sourced module gap was not named' -ForegroundColor Red; $fail++ }
+
 # A * row is the default for every module when it has no exact row.
 $starAgents = @'
 # mm project
@@ -1192,6 +1204,61 @@ if ($hsMod -match 'touched_modules=none') { Write-Host 'ok: an empty -Modules wa
 else { Write-Host 'BAD: the multi-module warning is missing' -ForegroundColor Red; $fail++ }
 Remove-Item -LiteralPath "$proj\.harness\modules" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "$proj\.harness\changes\warn-case" -Recurse -Force -ErrorAction SilentlyContinue
+
+# A plan-prefilled module list records its provenance, so stage-gate can tell a
+# keyword guess from a confirmed list. The summary is created before stage 1, so
+# it is readable even when stage 1 still fails on the template placeholders.
+New-Item -ItemType Directory -Force -Path "$proj\.harness\changes\_template" | Out-Null
+Copy-Item "$pkg\assets\.harness\changes\_template\summary.md" "$proj\.harness\changes\_template\summary.md" -Force
+New-Item -ItemType Directory -Force -Path "$proj\.harness\modules" | Out-Null
+Set-Content -LiteralPath "$proj\.harness\modules\democard.md" -Value @('# demo module', '', 'order export gateway') -Encoding UTF8
+$savedEap6 = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+$null = & powershell -NoProfile -ExecutionPolicy Bypass -File $hsScript -Root $proj -Feature source-case -Requirement 'order export' 2>&1
+$ErrorActionPreference = $savedEap6
+$srcSummary = Get-Content -LiteralPath "$proj\.harness\changes\source-case\summary.md" -Raw -Encoding UTF8
+if (($srcSummary -match 'touched_modules_source:\s*plan') -and ($srcSummary -match 'touched_modules:\s*democard')) {
+    Write-Host 'ok: plan-prefilled touched_modules records its source'
+} else { Write-Host 'BAD: touched_modules_source was not set to plan' -ForegroundColor Red; $fail++ }
+Remove-Item -LiteralPath "$proj\.harness\modules" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$proj\.harness\changes\source-case" -Recurse -Force -ErrorAction SilentlyContinue
+
+Step 'stage 4 self-scans a staged violation even when gate.jsonl says pass'
+$rlGate = Join-Path $TestRoot 'rl-gate'
+New-Item -ItemType Directory -Force -Path $rlGate | Out-Null
+Copy-Item "$pkg\assets\scripts" "$rlGate\scripts" -Recurse
+git -C $rlGate init -q
+git -C $rlGate config user.email t@t.t
+git -C $rlGate config user.name t
+Set-Content -LiteralPath "$rlGate\AGENTS.md" -Value '# demo' -Encoding UTF8
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$rlGate\scripts\install-git-hooks.ps1" -Root $rlGate | Out-Null
+# sqlGate is on by default; without a SQL rule the hook refuses the base commit,
+# leaving every script staged and hiding the "clean tree" branch under test.
+New-Item -ItemType Directory -Force -Path "$rlGate\.harness\rules" | Out-Null
+Set-Content -LiteralPath "$rlGate\.harness\rules\SQL-review.md" -Value @('# SQL review', '- tables', '- indexes') -Encoding UTF8
+New-Item -ItemType Directory -Force -Path "$rlGate\.harness\metrics" | Out-Null
+Add-Content -LiteralPath "$rlGate\.harness\metrics\gate.jsonl" -Value '{"event":"scan","ts":"2026-01-01T00:00:00Z","blocked":0,"files":1,"hunks":1}' -Encoding UTF8
+git -C $rlGate add AGENTS.md scripts .harness/rules/SQL-review.md .harness/metrics/gate.jsonl
+git -C $rlGate commit -q -m base
+Expect 'stage 4 fixture base commit' $LASTEXITCODE 0
+Set-Content -LiteralPath "$rlGate\StagedViolation.java" -Value 'public class StagedViolation { void f() { throw new RuntimeException("x"); } }' -Encoding UTF8
+git -C $rlGate add StagedViolation.java
+$s4 = Invoke-Harness "$rlGate\scripts\stage-gate.ps1" @{ Root = $rlGate; Stage = '4' } | Out-String
+Expect 'stage 4 blocks a staged violation despite a passing record' $LASTEXITCODE 1
+if (($s4 -match 'incremental scan failed') -and ($s4 -match 'rerun:')) {
+    Write-Host 'ok: stage 4 judged the staged diff and kept the rerun task book'
+} else { Write-Host 'BAD: staged violation was not self-scanned with a rerun command' -ForegroundColor Red; $fail++ }
+git -C $rlGate reset -q HEAD -- StagedViolation.java
+Remove-Item -LiteralPath "$rlGate\StagedViolation.java" -Force -ErrorAction SilentlyContinue
+
+Step 'stage 4 downgrades a missing scan record when nothing is uncommitted'
+Rename-Item -LiteralPath "$rlGate\.harness\metrics\gate.jsonl" -NewName 'gate.jsonl.bak'
+$s4b = Invoke-Harness "$rlGate\scripts\stage-gate.ps1" @{ Root = $rlGate; Stage = '4' } | Out-String
+Expect 'stage 4 opens with a WARN when no record exists' $LASTEXITCODE 0
+if (($s4b -match 'no scan record yet') -and ($s4b -match '\[WARN\]')) {
+    Write-Host 'ok: a missing record is a WARN, not a hard stop'
+} else { Write-Host 'BAD: missing scan record was not downgraded to WARN' -ForegroundColor Red; $fail++ }
+Rename-Item -LiteralPath "$rlGate\.harness\metrics\gate.jsonl.bak" -NewName 'gate.jsonl'
 
 # A summary commit needs the marker once the switch is on.
 New-Item -ItemType Directory -Force -Path "$proj\.harness\changes\taskgate" | Out-Null

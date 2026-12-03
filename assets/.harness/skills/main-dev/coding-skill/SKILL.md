@@ -52,6 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 -F
 | `[FAIL] summary-exists`（带 `[HINT]`） | **先加载 `request-analysis`**：复制**整个** `_template/summary.md`（保留第二阶段字段位）并写三节 → `check-summary.ps1 -Feature 特性名 -Stage initial` → 单独提交一次 → 再回来 |
 | 档位 `L1` | 先在 `.harness/changes/_small.md` 追加一行，和代码一起提交 |
 | 档位 `L0` | 声明「L0：纯文档 / 注释 / 格式，无记录」，再改 |
+| 记录已填完、准备收尾 | 跑 `scripts\stage-gate.ps1 -All -Feature 特性名`；只跑某个 `-Stage` 不算收尾 |
 
 > 只有「1 个文件 · diff ≤30 行 · 不碰公共层 / DB / 配置 / 接口」才是 `L1`，其余都是 `L2 / L3`（判据见 `.harness/rules/开发流程规范.md` 第 1.1 节）。拿不准就升档。
 > 提交时 pre-commit 会按**真实 diff** 校验 L1 声明：超过 1 个文件或 30 行仍标 L1，直接拒绝并提示改走 summary。

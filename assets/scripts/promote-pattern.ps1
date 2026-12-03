@@ -102,6 +102,24 @@ foreach ($f in $files) {
     } else {
         Copy-Item -LiteralPath $f.FullName -Destination $target -Force
         Write-Host ("[PASS] {0} -> {1}" -f $f.Name, $Out) -ForegroundColor Green
+        # Emit a paste-ready promoted line. where/pattern are optional, but a
+        # check that asserts a rule/skill snippet is much easier to repair when
+        # the failure names the expected text instead of only "a rule is missing".
+        $whereVal = ''
+        if ($head -match '(?m)^where:\s*(\S.+)$') { $whereVal = $matches[1].Trim() }
+        $patternVal = ''
+        if ($head -match '(?m)^pattern:\s*(\S.+)$') { $patternVal = $matches[1].Trim() }
+        $symptomVal = ''
+        if ($head -match '(?m)^symptom:\s*(\S.+)$') { $symptomVal = $matches[1].Trim() }
+        $checkVal = 'scripts/' + $idVal + '-check.ps1'
+        if ($head -match '(?m)^check:\s*(\S+)') { $checkVal = $matches[1].Trim() }
+        $gateVal = 'stage10'
+        if ($head -match '(?m)^gate:\s*(\S+)') { $gateVal = $matches[1].Trim() }
+        if ($whereVal -and $patternVal) {
+            Write-Host ('       promoted: ' + $idVal + ' :: check=' + $checkVal + '::' + $symptomVal + ' :: gate=' + $gateVal + ' :: expect=' + $whereVal + '#' + $patternVal)
+        } else {
+            Write-Host '[WARN] add where:/pattern: so the promoted line can name the exact expectation' -ForegroundColor Yellow
+        }
     }
 }
 

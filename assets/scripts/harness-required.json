@@ -4,6 +4,8 @@
   "_requiredAnyOf说明": "每组至少存在一个文件；用于「同一能力有多个运行时」的场景。扫描器的 ps1/py 只保留一个也算完整。",
   "_recordsTracked说明": "true = .harness/changes 必须被 git 跟踪（默认）。false = 项目明确放弃源码归因审计：audit-order 跳过并说明原因，verify-harness 报 WARN。若目录被 .gitignore 忽略却未声明 false，audit-order 直接 FAIL——否则门禁会静默永不生效。",
   "recordsTracked": true,
+  "_harnessTracked说明": "true = 盘上存在的 .harness / scripts 必须已入库（默认）。false = 明确声明这是纯本地 harness：audit-order 遇到“盘上有、HEAD 没有”时打印 [WARN] 并跳过，不静默放行。仅用于确实不打算共享的项目。",
+  "harnessTracked": true,
   "_groundingStrict说明": "true = 有代码的项目里，技能没有 E1/E2 锚点直接 FAIL（新装默认）。false = 只报 WARN（默认给升级项目，等锚点补齐后再打开）。升级不会自动改成 true。",
   "groundingStrict": true,
   "_requireTaskStart说明": "默认 true：首次安装与升级都启用。pre-commit 只在提交 .harness/changes/<特性>/summary.md 时校验 .git/harness-task-started（feature 与提交路径一致、at 晚于 HEAD 提交），L0 / 纯文档 / harness-only / merge / 非 summary 提交一律放行。确需关闭的在升级后手动改 false 并在本项目说明原因。",

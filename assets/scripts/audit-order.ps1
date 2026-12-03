@@ -89,6 +89,25 @@ function Get-RecordsTracked {
     }
     return $true
 }
+# A harness tree can live on disk and never be committed while .harness/changes
+# is absent from the base commit. That used to look like "first adoption" and
+# exit 0, even though a new machine or a fresh session would lose every gate.
+# harnessTracked=false is the explicit opt-out for an intentionally local-only
+# harness; it prints a WARN instead of passing silently.
+function Get-HarnessTracked {
+    foreach ($p in @((Join-Path $rootPath 'scripts\harness-required.json'),
+                     (Join-Path $PSScriptRoot 'harness-required.json'))) {
+        if (-not (Test-Path -LiteralPath $p)) { continue }
+        try {
+            $cfg = (Get-Content -LiteralPath $p -Raw -Encoding UTF8) | ConvertFrom-Json
+            if ($cfg.PSObject.Properties.Name -contains 'harnessTracked') {
+                return [bool]$cfg.harnessTracked
+            }
+            return $true
+        } catch { return $true }
+    }
+    return $true
+}
 function Test-GitIgnored {
     param([string]$Rel)
     # exit 0 = ignored, 1 = not ignored, anything else = cannot tell. Under
@@ -146,6 +165,7 @@ if (-not $Feature) {
 # --quiet keeps a missing path from writing to stderr (which PS 5.1 turns into
 # a terminating NativeCommandError under $ErrorActionPreference = 'Stop').
 $baseTree = FirstLine -GitArgs @('rev-parse', '--verify', '--quiet', "${Base}:.harness/changes")
+$headTree = FirstLine -GitArgs @('rev-parse', '--verify', '--quiet', "${Head}:.harness/changes")
 if (-not $baseTree) {
     # Distinguish "not adopted yet" from "adopted but invisible to git": an
     # ignored directory looks identical to a first install, which is how this
@@ -155,6 +175,30 @@ if (-not $baseTree) {
         Write-Host '       Remove the ignore pattern; the changes directory must be tracked for this audit to work.' -ForegroundColor Yellow
         Write-Host '       If the project really does not keep records, declare "recordsTracked": false in' -ForegroundColor Yellow
         Write-Host '       scripts/harness-required.json -- that skips the audit explicitly instead of silently.' -ForegroundColor Yellow
+        exit 1
+    }
+    # The PR that installs the harness has no tree at Base but does at Head.
+    # That is adoption, not "the tree is untracked"; failing it would block
+    # every install PR.
+    if ($headTree) {
+        Write-Host "[SKIP] .harness/changes first appears at $Head; first harness adoption" -ForegroundColor Yellow
+        exit 0
+    }
+    # Third state: the tree is on disk, not ignored, and simply not committed.
+    # This is the expensive silent case -- every gate disappears with the machine.
+    $harnessOnDisk = (Test-Path -LiteralPath (Join-Path $rootPath '.harness\.installed-version')) -or
+                     (Test-Path -LiteralPath (Join-Path $rootPath '.harness\changes'))
+    if ($harnessOnDisk) {
+        if (-not (Get-HarnessTracked)) {
+            Write-Host '[WARN] harness is on disk but not tracked; skipped by the harnessTracked=false declaration' -ForegroundColor Yellow
+            exit 0
+        }
+        Write-Host ("[FAIL] .harness / scripts exist on disk but are not in git at base $Base, and are not ignored.") -ForegroundColor Red
+        Write-Host '       The whole gate tree lives outside version control: another machine or session loses' -ForegroundColor Yellow
+        Write-Host '       the records, lessons and gate history. Commit it now:' -ForegroundColor Yellow
+        Write-Host '       git add .harness scripts AGENTS.md' -ForegroundColor Yellow
+        Write-Host '       If the harness is intentionally local-only, declare "harnessTracked": false in' -ForegroundColor Yellow
+        Write-Host '       scripts/harness-required.json instead of relying on this silent state.' -ForegroundColor Yellow
         exit 1
     }
     Write-Host "[SKIP] .harness/changes does not exist at base $Base; first harness adoption" -ForegroundColor Yellow

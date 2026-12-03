@@ -103,7 +103,7 @@ $MergeKnown = -not $NoMergeKnown
 # One list for both the delta report and the actual merge. Two copies used to be
 # maintained by hand, so adding a key could report "by hand" while the merge
 # quietly did it (or vice versa). Keep this the only place to edit.
-$script:MergeKeys = @('required', 'requiredAnyOf', 'sqlGate', 'sqlReview', 'summaryContent', 'summaryLegacy', 'skillEvidence', 'recordsTracked', 'groundingStrict', 'reviewLedger', 'reviewLedgerStrict', 'deliveryStatus', 'deliveryStatusStrict', 'requireTaskStart')
+$script:MergeKeys = @('required', 'requiredAnyOf', 'sqlGate', 'sqlReview', 'summaryContent', 'summaryLegacy', 'skillEvidence', 'recordsTracked', 'harnessTracked', 'groundingStrict', 'reviewLedger', 'reviewLedgerStrict', 'deliveryStatus', 'deliveryStatusStrict', 'requireTaskStart')
 
 # summaryContent is the section vocabulary of the package-owned summary template.
 # A renamed template heading must reach an upgraded project, but project aliases
@@ -1693,6 +1693,17 @@ $markerLines = @(
     ('updated: ' + (Get-Date -Format 'yyyy-MM-dd')),
     ("upgraded: {0} -> {1}; verify: {2}; backup: {3}; pending: {4}" -f $installedVersion, $newVersion, $verifyState, $backupState, $pendingN)
 )
+# Record the installed SHA256 of every package-owned script. verify-harness uses
+# it to tell an edited copy from the package baseline. WARN only: an upgrade
+# overwrites (and backs up) these files, but a deliberate local patch is legal.
+foreach ($bf in @(Get-ChildItem -LiteralPath $srcScripts -File -Force -ErrorAction SilentlyContinue |
+                  Where-Object { $_.Extension -eq '.ps1' -or $_.Extension -eq '.py' })) {
+    $brel = 'scripts/' + $bf.Name
+    $bdst = Join-Path $rootPath ('scripts\' + $bf.Name)
+    if (Test-Path -LiteralPath $bdst) {
+        $markerLines += ('baseline: ' + $brel + '=' + (Get-Hash $bdst).ToLowerInvariant())
+    }
+}
 [System.IO.File]::WriteAllText($marker, (($markerLines -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 
 if ($PruneBackups) {

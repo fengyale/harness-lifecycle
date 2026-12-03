@@ -142,6 +142,31 @@ function Get-ReportItems {
         }
     }
 
+    # ------------------------------------------------ 4b agents frontmatter
+    # An old agent template without "tools:" can leave a sub-agent unable to
+    # read files. The file is project-owned (MANUAL), never MISSING.
+    $agentDirs = @('.trae\agents', '.claude\agents', '.agents\agents', '.codebuddy\agents') |
+        Where-Object { Test-Path -LiteralPath (Join-Path $RootPath $_) }
+    if ($agentDirs.Count -eq 0) {
+        Add-Item 'agents-frontmatter' 'MANUAL' 'no agents directory; delegation is optional (the platform decides)'
+    } else {
+        $noTools = @()
+        foreach ($ad in $agentDirs) {
+            foreach ($af in @(Get-ChildItem -LiteralPath (Join-Path $RootPath $ad) -Filter '*.md' -File -Force -ErrorAction SilentlyContinue)) {
+                $at = [System.IO.File]::ReadAllText($af.FullName, [System.Text.Encoding]::UTF8)
+                $fm = [regex]::Match($at, '(?s)\A---\r?\n(.*?)\r?\n---')
+                $hasTools = $false
+                if ($fm.Success) { $hasTools = ($fm.Groups[1].Value -match '(?m)^\s*tools\s*:') }
+                if (-not $hasTools) { $noTools += (($ad -replace '\\', '/') + '/' + $af.Name) }
+            }
+        }
+        if ($noTools.Count -gt 0) {
+            Add-Item 'agents-frontmatter' 'MANUAL' ('agent file(s) lack a tools: frontmatter; an old template may give sub-agents no Read permission: ' + ($noTools -join ', '))
+        } else {
+            Add-Item 'agents-frontmatter' 'ACTIVE' 'every agent file declares tools: in its frontmatter'
+        }
+    }
+
     # ------------------------------------------------ 5 AGENTS.md start block
     $agentsPath = Join-Path $RootPath 'AGENTS.md'
     if (-not (Test-Path -LiteralPath $agentsPath)) {
@@ -260,6 +285,7 @@ function Invoke-UpgradeReportSelfTest {
         Assert-Case 'missing fixture: summary template is MISSING' ($stat['summary-template'] -eq 'MISSING')
         Assert-Case 'missing fixture: flow block defaults to MANUAL' ($stat['flow-start-command'] -eq 'MANUAL')
         Assert-Case 'missing fixture: moduleCommands defaults to MANUAL' ($stat['module-commands'] -eq 'MANUAL')
+        Assert-Case 'missing fixture: agents-frontmatter is MANUAL' ($stat['agents-frontmatter'] -eq 'MANUAL')
         Assert-Case 'missing fixture: -Strict exits 1' ((Invoke-Strict $proj) -eq 1)
 
         # Fill every package-owned artifact and both marker blocks.
@@ -311,6 +337,15 @@ function Invoke-UpgradeReportSelfTest {
         foreach ($id in @('harness-start', 'check-task-start', 'requireTaskStart', 'pre-commit-hook', 'agents-start-command', 'flow-start-command', 'summary-template', 'module-commands')) {
             Assert-Case ('filled fixture: ' + $id + ' is ACTIVE') ($stat[$id] -eq 'ACTIVE')
         }
+        # An old agent file without tools: is MANUAL; adding the line makes it ACTIVE.
+        $agentDir = Join-Path $proj '.trae\agents'
+        New-Item -ItemType Directory -Force -Path $agentDir | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $agentDir 'a.md'), ("---`nname: a`n---`n"), $utf8)
+        $stat = Get-Statuses $proj
+        Assert-Case 'agent without tools is MANUAL' ($stat['agents-frontmatter'] -eq 'MANUAL')
+        [System.IO.File]::WriteAllText((Join-Path $agentDir 'a.md'), ("---`nname: a`ntools: read`n---`n"), $utf8)
+        $stat = Get-Statuses $proj
+        Assert-Case 'agent with tools is ACTIVE' ($stat['agents-frontmatter'] -eq 'ACTIVE')
         Assert-Case 'filled fixture: -Strict exits 0' ((Invoke-Strict $proj) -eq 0)
     } finally {
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }

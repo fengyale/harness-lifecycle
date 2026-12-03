@@ -621,6 +621,12 @@ $mdOut = Join-Path $outDir 'baseline.md'
 Write-Host ""
 Write-Host "probe complete" -ForegroundColor Green
 Write-Host "  stack        : $($stack -join ', ')"
+$moduleDirs = @(Get-ChildItem -LiteralPath $rootPath -Directory -Force -ErrorAction SilentlyContinue |
+    Where-Object { (Test-Path -LiteralPath (Join-Path $_.FullName 'pom.xml')) -or (Test-Path -LiteralPath (Join-Path $_.FullName 'src\main\java')) } |
+    ForEach-Object { $_.Name })
+if ($moduleDirs.Count -gt 0) {
+    Write-Host ("  modules      : {0} detected; make the AGENTS.md run-commands table cover each module or add a * row" -f ($moduleDirs -join ', '))
+}
 Write-Host "  build files  : $(if ($buildFiles.Count) { $buildFiles -join ', ' } else { '(none)' })"
 Write-Host "  src roots    : $(if ($srcRoots.Count) { $srcRoots -join ', ' } else { '(none)' })"
 Write-Host "  test roots   : $(if ($testRoots.Count) { $testRoots -join ', ' } else { '(none)' })"

@@ -148,7 +148,7 @@ $stageDefs = @(
         @{ Id='change-size';    Kind='HUMAN'; Text='change size <= 40% of touched files' }
     )
     New-Stage '4' 'static check' @(
-        @{ Id='red-lines';   Kind='AUTO'; Text='last pre-commit scan passed and the last commit was scanned' },
+        @{ Id='red-lines';   Kind='AUTO'; Text='staged increment is scanned when present; otherwise the last pre-commit scan record (missing record -> WARN)' },
         @{ Id='gate-proven'; Kind='AUTO'; Text='pre-commit and pre-merge-commit are harness hooks calling red-line-scan' }
     )
     New-Stage '5' 'test (unit + integration)' @(
@@ -159,8 +159,8 @@ $stageDefs = @(
         @{ Id='integration';           Kind='HUMAN'; Text='integration path verified, or the skip reason is recorded' }
     )
     New-Stage '6' 'code review' @(
-        @{ Id='review-recorded'; Kind='AUTO';  Text='summary.md has a review conclusion' },
-        @{ Id='review-ledger';   Kind='AUTO';  Text='summary.md review table is well-formed (P0/P1 have fingerprints and evidence)' },
+        @{ Id='review-recorded'; Kind='AUTO';  Text='summary.md has a review conclusion (record shape only; whether a reviewer was delegated is guidance, not machine-checkable)' },
+        @{ Id='review-ledger';   Kind='AUTO';  Text='summary.md review table is well-formed (P0/P1 have fingerprints and evidence; record shape only)' },
         @{ Id='shortfall-listed'; Kind='AUTO'; Text='summary.md names the harness capability added (business-code work writes a none marker)' },
         @{ Id='review-report';   Kind='HUMAN'; Text='no open P0 issue' },
         @{ Id='six-dimensions';  Kind='HUMAN'; Text='all review dimensions were concluded' }
@@ -168,7 +168,7 @@ $stageDefs = @(
     New-Stage '7' 'merge (quality gate)' @(
         @{ Id='compiles';    Kind='AUTO';  Text='compile / type-check command from AGENTS.md exits 0 (placeholder row -> SKIP, missing row -> BLOCKED)' },
         @{ Id='tests-green'; Kind='AUTO';  Text='test command from AGENTS.md exits 0; missing/placeholder row needs test_skip_reason (WARN), otherwise BLOCKED' },
-        @{ Id='red-lines';   Kind='AUTO'; Text='last pre-commit scan passed and the last commit was scanned' },
+        @{ Id='red-lines';   Kind='AUTO'; Text='staged increment is scanned when present; otherwise the last pre-commit scan record (missing record -> WARN)' },
         @{ Id='gate-proven'; Kind='AUTO'; Text='pre-commit and pre-merge-commit are harness hooks calling red-line-scan' }
     )
     New-Stage '8' 'deploy (conditional)' @(
@@ -461,6 +461,105 @@ function Get-TouchedModules {
     return $out
 }
 
+# Provenance of touched_modules. "plan" means harness-start prefilled the list
+# from the plan's keyword hits; the module names are a guess, not a decision.
+# Only a missing module command is downgraded for that case -- a command that
+# really ran and failed must still block.
+function Get-TouchedModulesSource {
+    param([string]$FeatureName)
+    $text = Get-SummaryText -FeatureName $FeatureName
+    if (-not $text) { return 'manual' }
+    $m = [regex]::Match($text, '(?m)^[^\r\n]*touched_modules_source[ \t]*[:\uFF1A][ \t]*`?([A-Za-z]+)`?')
+    if ($m.Success) { return $m.Groups[1].Value.ToLowerInvariant() }
+    return 'manual'
+}
+
+function Add-PlanModuleGapWarn {
+    param($Result, [string]$FeatureName)
+    if (-not $Result.Ok -and $Result.ModuleGap -and (Get-TouchedModulesSource -FeatureName $FeatureName) -eq 'plan') {
+        return @{ Ok=$true; Ran=$false; Found=$true; Warn=$true; Detail='module rows missing for plan-suggested modules; confirm touched_modules or pass -Modules, then re-run this stage' }
+    }
+    return $Result
+}
+
+# Capture git stdout as UTF-8 through .NET. `& git` would decode with the console
+# encoding (GBK on a zh-CN host), which corrupts a diff that contains Chinese.
+function Get-GitUtf8Output {
+    param([string]$ProjectRoot, [string[]]$GitArgs)
+    $gitExe = (Get-Command git -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    if (-not $gitExe) { $gitExe = 'git' }
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $gitExe
+        $psi.Arguments = '-C "' + $ProjectRoot + '" ' + ($GitArgs -join ' ')
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        # Redirect and close stdin: outside a repo `git diff` falls into
+        # --no-index mode and may wait for input on an inherited pipe. Closing
+        # stdin keeps every probe non-interactive.
+        $psi.RedirectStandardInput = $true
+        $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        try { $proc.StandardInput.Close() } catch { }
+        $out = $proc.StandardOutput.ReadToEnd()
+        $null = $proc.StandardError.ReadToEnd()
+        $proc.WaitForExit()
+        return @{ Text = $out; Code = $proc.ExitCode }
+    } catch {
+        return @{ Text = ''; Code = 1 }
+    }
+}
+
+# Stage 4/7 must judge THIS increment. A gate.jsonl scan belongs to a commit, so
+# an uncommitted violation could still be called OPEN. When there are staged
+# changes the scanner runs on the staged -U0 diff; when only the worktree is
+# dirty the check warns and asks for `git add`. With a clean tree the historical
+# record is the only evidence, and a missing record is a WARN (not FAIL): a new
+# task legitimately has nothing to scan yet.
+function Invoke-IncrementalRedLineScan {
+    param([string]$ProjectRoot)
+    $scanner = Join-Path $ProjectRoot 'scripts\red-line-scan.ps1'
+    if (-not (Test-Path -LiteralPath $scanner)) {
+        return @{ Ok=$false; Detail='scripts\red-line-scan.ps1 is missing; the red-line gate cannot run' }
+    }
+    # Outside a work tree, `git diff` is `--no-index` and can block on stdin;
+    # there is also nothing to scan. Treat it as "no uncommitted changes".
+    $inside = (Get-GitUtf8Output -ProjectRoot $ProjectRoot -GitArgs @('rev-parse', '--is-inside-work-tree')).Text.Trim()
+    if ($inside -ne 'true') { return @{ Ok=$null } }
+    $stagedText = (Get-GitUtf8Output -ProjectRoot $ProjectRoot -GitArgs @('diff', '--cached', '--name-only', '--diff-filter=ACMR')).Text
+    $unstagedText = (Get-GitUtf8Output -ProjectRoot $ProjectRoot -GitArgs @('diff', '--name-only', '--diff-filter=ACMR')).Text
+    $staged = @($stagedText -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $unstaged = @($unstagedText -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($staged.Count -eq 0 -and $unstaged.Count -eq 0) { return @{ Ok=$null } }
+    if ($staged.Count -eq 0) {
+        return @{ Ok=$true; Warn=$true; Detail='working tree has unstaged changes; stage them (git add) so the incremental scan covers them' }
+    }
+    $tmp = [System.IO.Path]::GetTempFileName()
+    try {
+        $diffText = (Get-GitUtf8Output -ProjectRoot $ProjectRoot -GitArgs @('diff', '--cached', '-U0', '--diff-filter=ACMR', '--no-color')).Text
+        [System.IO.File]::WriteAllText($tmp, ($diffText + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+        $psHost = if (Get-Command powershell -ErrorAction SilentlyContinue) { 'powershell' } else { 'pwsh' }
+        $out = @(& $psHost -NoProfile -ExecutionPolicy Bypass -File $scanner -Root $ProjectRoot -DiffFile $tmp 2>&1)
+        $code = $LASTEXITCODE
+        if ($code -eq 0) { return @{ Ok=$true; Detail='incremental scan passed (staged diff)' } }
+        # Keep the scanner's task book: the FAIL line alone hides which mode ran,
+        # how many added lines were judged, and the exact command to reproduce.
+        # Without this the agent has to run the scanner a second time by hand.
+        $first = @($out | Where-Object { $_ -match '\[FAIL\]' } | Select-Object -First 1)
+        $modeLine = @($out | Where-Object { $_ -match '^\s*scan mode\s*:' } | Select-Object -First 1)
+        $addedLine = @($out | Where-Object { $_ -match '^\s*added lines\s*:' } | Select-Object -First 1)
+        $rerun = 'git -C "' + $ProjectRoot + '" diff --cached -U0 --diff-filter=ACMR --no-color | ' + $psHost + ' -NoProfile -ExecutionPolicy Bypass -File "' + $scanner + '" -Root "' + $ProjectRoot + '" -DiffFromStdin'
+        $detail = if ($first) { ([string]$first).Trim() } else { 'incremental scan failed' }
+        if ($modeLine.Count -gt 0) { $detail += '; ' + ([string]$modeLine[0]).Trim() }
+        if ($addedLine.Count -gt 0) { $detail += '; ' + ([string]$addedLine[0]).Trim() }
+        $detail += '; rerun: ' + $rerun
+        return @{ Ok=$false; Detail=('incremental scan failed: ' + $detail) }
+    } finally {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # Copies a cached command result before decorating its detail: Test-RunCommand
 # hands back the same hashtable for a repeated command, and a hint appended in
 # place would leak into the next criterion that reuses that command.
@@ -535,7 +634,7 @@ function Test-RunCommandSet {
             # after writing test_skip_reason. Now it behaves like any other gap:
             # a recorded reason turns it into WARN, no reason stays FAIL.
             $msg = Get-McMessage 'emptyTouchedModules' 'table has a module column but touched_modules is empty/none; list the touched modules in summary.md (or add a * row)'
-            return (Add-TableHints -Result @{ Ok=$false; Ran=$false; Found=$false; EmptyModules=$true; Detail=$msg } -Table $table)
+            return (Add-TableHints -Result @{ Ok=$false; Ran=$false; Found=$false; EmptyModules=$true; ModuleGap=$true; Detail=$msg } -Table $table)
         }
     } else {
         $missing = @()
@@ -558,7 +657,7 @@ function Test-RunCommandSet {
         if ($missing.Count -gt 0) {
             $tmpl = Get-McMessage 'missingModuleRow' 'no compile/test command for module {0}; add a row or *; check the name against .harness/modules/ cards'
             $details = @($missing | ForEach-Object { [string]::Format([string]$tmpl, $_) }) -join '; '
-            return (Add-TableHints -Result @{ Ok=$false; Ran=$true; Found=$true; Detail=$details } -Table $table)
+            return (Add-TableHints -Result @{ Ok=$false; Ran=$true; Found=$true; ModuleGap=$true; Detail=$details } -Table $table)
         }
     }
 
@@ -848,6 +947,8 @@ function Test-Criterion {
                 if (-not $line -or $line.StartsWith('#')) { continue }
                 $m = [regex]::Match($line, '^[A-Za-z0-9][A-Za-z0-9_.\-]*\s*::\s*check=(?<p>[^:]+?)::.*?(?i)gate=stage10')
                 if (-not $m.Success) { continue }
+                $em = [regex]::Match($line, '(?i)(?:^|\s)expect=(?<e>.+?)(?:\s+::\s+|$)')
+                $expect = if ($em.Success) { $em.Groups['e'].Value.Trim() } else { '' }
                 $rel = $m.Groups['p'].Value.Trim()
                 $full = Join-Path $ProjectRoot ($rel -replace '/', '\')
                 if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
@@ -871,7 +972,13 @@ function Test-Criterion {
                 $code = $LASTEXITCODE
                 if ($code -ne 0) {
                     $tail = (@($out | Where-Object { $_ -match '\S' } | Select-Object -Last 2) -join ' / ')
-                    return @{ Ok=$false; Detail=("lesson check failed: $rel -> exit $code" + $(if ($tail) { "; $tail" })) }
+                    # The promoted line may name the exact snippet the check wants
+                    # (expect=<file>#<snippet>). Surfacing it here turns "a rule is
+                    # missing" into "this text must exist in this file".
+                    $detail = "lesson check failed: $rel -> exit $code"
+                    if ($tail) { $detail += "; $tail" }
+                    if ($expect) { $detail += "; expected $expect" }
+                    return @{ Ok=$false; Detail=$detail }
                 }
             }
             if ($anyRan) { return @{ Ok=$true; Detail=("repeated lessons have checks; {0} stage10-mounted check file(s) ran clean" -f $ranPaths.Count) } }
@@ -927,6 +1034,7 @@ function Test-Criterion {
         }
         'compiles' {
             $r = Test-RunCommandSet -ProjectRoot $ProjectRoot -FeatureName $FeatureName -Keywords $RULES.agentsCommandPurpose.compile -SkipMarkers $RULES.commandSkipMarkers -SkipExact $RULES.commandSkipExact
+            $r = Add-PlanModuleGapWarn -Result $r -FeatureName $FeatureName
             if ($r.Ok) { return $r }
             # An empty touched_modules declaration is the same documented gap as a
             # missing test row: with test_skip_reason it is a WARN, without it the
@@ -942,6 +1050,7 @@ function Test-Criterion {
         }
         'tests-green' {
             $r = Test-RunCommandSet -ProjectRoot $ProjectRoot -FeatureName $FeatureName -Keywords $RULES.agentsCommandPurpose.test -SkipMarkers $RULES.commandSkipMarkers -SkipExact $RULES.commandSkipExact
+            $r = Add-PlanModuleGapWarn -Result $r -FeatureName $FeatureName
             if ($r.Ok) { return $r }
             # A missing or placeholder test row may be skipped only when the
             # summary records why. A command that actually ran and failed cannot
@@ -967,16 +1076,22 @@ function Test-Criterion {
             return $r
         }
         'red-lines' {
-            # Read the last pre-commit scan instead of running a full scan: a legacy
-            # project carries hundreds of historical violations, so a full scan would
-            # always FAIL and this gate would be permanently blocked.
+            # An uncommitted change is judged here, not from an older commit's
+            # record. This is why stage 4/7 can be trusted before a commit.
+            $scan = Invoke-IncrementalRedLineScan -ProjectRoot $ProjectRoot
+            if ($null -ne $scan.Ok) { return $scan }
+            # Clean tree: fall back to the last pre-commit scan. A legacy project
+            # carries hundreds of historical violations, so a full scan would
+            # always FAIL; the record is the only usable evidence.
             $log = Join-Path $ProjectRoot '.harness\metrics\gate.jsonl'
             if (-not (Test-Path -LiteralPath $log)) {
-                return @{ Ok=$false; Detail='no scan record yet: commit once through the hook' }
+                return @{ Ok=$true; Warn=$true; Detail='no uncommitted changes and no scan record yet; commit through the hook once to produce one' }
             }
             $last = @(Get-Content -LiteralPath $log -Tail 200 -ErrorAction SilentlyContinue |
                       Where-Object { $_ -match '"event"\s*:\s*"scan"' }) | Select-Object -Last 1
-            if (-not $last) { return @{ Ok=$false; Detail='no scan event in gate.jsonl' } }
+            if (-not $last) {
+                return @{ Ok=$true; Warn=$true; Detail='no scan event in gate.jsonl yet; commit through the hook once to produce one' }
+            }
             if ($last -match '"blocked"\s*:\s*1') {
                 return @{ Ok=$false; Detail='the last scan was blocked: fix red lines first' }
             }

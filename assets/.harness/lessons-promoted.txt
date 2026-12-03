@@ -4,7 +4,10 @@
 #
 # A promoted lesson must carry the check that makes it impossible to repeat,
 # AND the mount that runs it. Full line shape:
-#   lesson-id :: check=<path>::<what the check proves> :: gate=<mount>
+#   lesson-id :: check=<path>::<what the check proves> :: gate=<mount> :: expect=<file>#<exact snippet>
+# expect= is optional. Fill it when the check asserts a snippet in a rule or skill
+# body: stage 10 prints "expected <snippet> in <file>" when the check fails, so a
+# -MergeSkills rewrite that changes the text produces a fix task, not a riddle.
 # The check file must also contain, as comments:
 #   # lesson: <lesson-id>
 #   # fails-when: <the change that makes this check red>

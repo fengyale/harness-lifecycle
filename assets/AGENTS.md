@@ -31,7 +31,7 @@
 | 跑单个测试 | `<如 mvn -q test -Dtest=XxxTest>` |
 | Lint / 格式化 | `<如 mvn -q spotless:check>` |
 | 本地启动 | `<如 mvn spring-boot:run>` |
-| 红线扫描（增量） | `git diff --cached -U0 \| powershell -NoProfile -ExecutionPolicy Bypass -File scripts\red-line-scan.ps1 -Root . -DiffFromStdin` |
+| 红线扫描（增量） | `git diff --cached -U0 --diff-filter=ACMR --no-color \| powershell -NoProfile -ExecutionPolicy Bypass -File scripts\red-line-scan.ps1 -Root . -DiffFromStdin` |
 
 > 扫描器在 diff 模式下读 **index** blob，所以先 `git add -p` 或 `git add` 再跑；`-Files` 是整文件扫描，会把历史违规一起吐出来，不要拿它做日常增量检查。
 
@@ -148,7 +148,7 @@
 | `.harness/maintenance/<名>/notes.md` | harness 自身维护（升级 / 体检 / 脚本调整）：**不占任务目录**，不参与 A6 均值 |
 
 > 证据统一放 `evidence/`，`summary.md` 只引用路径；除已有的 `sql_review` 证据锚点外不新增硬门禁。
-> 跨仓特性在**每个仓库各留一份** `summary.md`，用 `linked_records` 指向另一个仓库的记录（`repo:path` 或 URL；无跨仓记录写 `-`）；门禁不校验对端仓库。
+> 跨仓特性在**每个仓库各留一份** `summary.md`，用 `linked_records` 指向另一个仓库的记录（`repo:path` 或 URL；无跨仓记录写 `-`）；门禁不校验对端仓库。**每个仓库各装一份 harness**（`scripts/` + `.harness/`），否则该仓的 summary 没有门禁可校验。
 > **harness 自身的维护记录不进 `.harness/changes/`**：写成 `changes/harness-upgrade-*` 会混进任务统计、稀释 A6；放到 `.harness/maintenance/`。
 
 ### 校验与门禁
@@ -177,6 +177,7 @@
 ## AI 编码纪律（与 `开发流程规范.md` 保持一致，此处只留摘要）
 
 - **开工第一件事**：见文件顶部「开工第一件事（不可跳过）」。L2/L3 先跑 `scripts\harness-start.ps1 -Feature 特性名 -Requirement "需求原文"`（出上下文、建 summary 骨架、过 Stage 1、写 `.git/harness-task-started` 与 `.git/harness-current-task`），Stage 1 通过后再改代码；L0/L1 先在回复里写明档位，再走轻量路径。`requireTaskStart` **默认 true**（新装与升级都启用），L0 / 纯文档 / harness-only / merge 提交不受影响；pre-commit 只在提交 `summary.md` 时校验 marker。确需关闭的，改 false 并写清原因。
+- **收尾必须跑 -All**：`scripts\stage-gate.ps1 -All -Feature 特性名`；单阶段 `-Stage` 只用于中途复核，不能作为收尾依据。
 - **加载技能就记一笔**：每真正调用一个技能，顺手跑 `scripts\record-skill.ps1 -Skill <名>`（不填 `-Feature` 时读 `.git/harness-current-task`）。`loaded_skills` 是自报，日志是它的证据；阶段 10 会对「声明但无调用记录」的技能报 WARN。
 - **超限例外**：跨模块改造、数据迁移、上线评审可多读，在 `summary.md` 写一行「额外读取：… ｜ 原因：…」。
 - **单次变更量 ≤ 文件总量的 40%**，超过必须拆分；每次改完必须过上面的"必跑命令"。多智能体并行时，读代码可并行，**编译 / 测试 / 迁移一次只跑一个**，避免共享 target 与 fixture 互相污染
