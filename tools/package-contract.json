@@ -96,8 +96,8 @@
     {
       "id": "summary-stage-param",
       "file": "assets/scripts/check-summary.ps1",
-      "pattern": "ValidateSet\\('initial', 'final', 'review'\\)",
-      "why": "initial / review / final 三档是 pre-commit、阶段 6、阶段 10 分工的唯一实现点。"
+      "pattern": "ValidateSet\\('initial', 'final', 'review', 'merge'\\)",
+      "why": "initial / review / merge / final 四档是 pre-commit、阶段 6、阶段 7、阶段 10 分工的唯一实现点；merge 档保证 P0 在合并前已修。"
     },
     {
       "id": "agents-field-split",

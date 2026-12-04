@@ -476,6 +476,15 @@ $oldCfg = [pscustomobject]@{
         impact = @($oldImpact + 'custom-impact-alias')
         tasks = @($pkgCfg.summaryContent.tasks)
     }
+    # An upgraded project already has the block, so a new policy key would never
+    # be copied. Seed an old vocabulary with a stale P2 final list to prove the
+    # merge replaces the package-owned policy instead of leaving the hole open.
+    reviewLedger = [pscustomobject]@{
+        findingStatuses = @('A', 'B', 'C', 'D')
+        p0FinalStatuses = @('A')
+        p1FinalStatuses = @('A', 'B')
+        p2FinalStatuses = @('A', 'B', 'C', 'D')
+    }
 }
 [System.IO.File]::WriteAllText("$projOld\scripts\harness-required.json", (($oldCfg | ConvertTo-Json -Depth 10) + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 
@@ -643,6 +652,16 @@ Check 'legacy summaryContent: package impact needle added' (@($oldMerged.summary
 Check 'legacy summaryContent: project impact alias kept' (@($oldMerged.summaryContent.impact) -contains 'custom-impact-alias')
 Check 'legacy summaryContent: acceptance array kept' (@($oldMerged.summaryContent.acceptance) -contains $pkgCfg.summaryContent.acceptance[0])
 Check 'legacy summaryContent: tasks array kept' (@($oldMerged.summaryContent.tasks) -contains $pkgCfg.summaryContent.tasks[0])
+# The reviewLedger policy lists are package-owned: the old block must not keep
+# its stale terminal states (that is how a P2 finding could end as "not
+# applicable" on an upgraded project while a fresh install rejected it).
+Check 'legacy reviewLedger: findingStatuses replaced' (@($oldMerged.reviewLedger.findingStatuses) -contains $pkgCfg.reviewLedger.findingStatuses[0])
+Check 'legacy reviewLedger: p2 final states replaced' ((@($oldMerged.reviewLedger.p2FinalStatuses).Count -eq 3) -and (-not (@($oldMerged.reviewLedger.p2FinalStatuses) -contains 'D')))
+Check 'legacy reviewLedger: p0 final states replaced' ((@($oldMerged.reviewLedger.p0FinalStatuses).Count -eq 1) -and (@($oldMerged.reviewLedger.p0FinalStatuses) -contains $pkgCfg.reviewLedger.p0FinalStatuses[0]))
+# Stage 6 (review) and stage 7 (merge) are new decision points; without these
+# keys an upgraded project silently falls back to the old "anything goes" rule.
+Check 'legacy reviewLedger: P0 review states arrive' (@($oldMerged.reviewLedger.p0ReviewStatuses) -contains $pkgCfg.reviewLedger.p0ReviewStatuses[0])
+Check 'legacy reviewLedger: P0 merge states arrive' (@($oldMerged.reviewLedger.p0MergeStatuses) -contains $pkgCfg.reviewLedger.p0MergeStatuses[0])
 $oldDry2 = Invoke-Harness "$projOld\scripts\update-harness.ps1" @{ PackagePath = $newPkg; Root = $projOld } | Out-String
 Check 'legacy summaryContent: second dry-run is clean' (-not ($oldDry2 -match 'summaryContent\.impact\s*\+'))
 

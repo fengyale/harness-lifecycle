@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Harness Lifecycle · 使用与工作机制</title>
 <!--
-  Self-contained visual explainer for Harness Lifecycle 1.36.2.
+  Self-contained visual explainer for Harness Lifecycle 1.37.0.
   No external JS. Fonts are optional; every font has a local fallback.
   Palette: warm terracotta + sage. Layout: sticky TOC, cards, CSS pipeline,
   semantic tables and a CSS timeline. Everything opens offline.
@@ -654,7 +654,7 @@
   <main class="main">
 
     <header class="hero">
-      <div class="eyebrow">harness-lifecycle · v1.36.2</div>
+      <div class="eyebrow">harness-lifecycle · v1.37.0</div>
       <h1>把 AI 编码的约定<br>变成可执行的约束</h1>
       <p class="lede">
         Harness Lifecycle 读取一个真实项目，按证据生成 <strong>AGENTS.md、规则、技能、门禁和度量</strong>。
@@ -887,8 +887,8 @@
           <div class="card"><div class="title"><span class="dot"></span>3 编码</div><div class="desc">按模块命令编译；<code>touched_modules</code> 决定跑哪些行。</div></div>
           <div class="card"><div class="title"><span class="dot"></span>4 静态</div><div class="desc"><code>pre-commit</code>：红线 + SQL + summary 字段。</div></div>
           <div class="card"><div class="title"><span class="dot"></span>5 测试</div><div class="desc">测试命令真跑；退出码非 0 即 BLOCKED。</div></div>
-          <div class="card"><div class="title"><span class="dot"></span>6 评审</div><div class="desc">7 列表；P0 已修、P1 有处置；子代理独立上下文。</div></div>
-          <div class="card"><div class="title"><span class="dot"></span>7 合并</div><div class="desc">编译 / 测试 / 门禁 / 绕过检测；L2/L3 必过。</div></div>
+          <div class="card"><div class="title"><span class="dot"></span>6 评审</div><div class="desc">7 列表；P0 阶段 6 只能 <code>未修</code> / <code>已修</code>；P1 有处置；子代理独立上下文。</div></div>
+          <div class="card"><div class="title"><span class="dot"></span>7 合并</div><div class="desc"><b>P0 必须已修</b>；编译 / 测试 / 门禁 / 绕过检测；L2/L3 必过。</div></div>
           <div class="card"><div class="title"><span class="dot"></span>8 部署</div><div class="desc">条件阶段；DDL 要求迁移与回滚成对。</div></div>
           <div class="card"><div class="title"><span class="dot"></span>9 验证</div><div class="desc">上线后验证；<code>delivery_status</code> 表达终态。</div></div>
           <div class="card"><div class="title"><span class="dot"></span>10 沉淀</div><div class="desc">刷新 <code>lessons.md</code> / <code>reviews.md</code>；重复教训沉淀为检查并登记挂载点，<code>gate=stage10</code> 的在收尾真实执行。</div></div>
@@ -914,10 +914,10 @@
                   <td><span class="badge badge--p0">FAIL</span> 拒绝提交；L0 用 <code>HARNESS_ALLOW_NO_RECORD=1</code> 显式放行</td>
                 </tr>
                 <tr>
-                  <td>P0 必须已修，P1 必须有处置</td>
-                  <td><code>stage-gate 6/10</code> + <code>check-summary</code></td>
-                  <td>P0 状态为 <code>未修</code>，或 P1 <code>转待办</code> 但处置为空</td>
-                  <td><span class="badge badge--p0">FAIL</span> 阶段 10 不通过；P0 改 <code>已修</code>、P1 写清处置后 <span class="badge badge--ok">PASS</span></td>
+                  <td>P0 必须已修；P1 / P2 必须有处置</td>
+                  <td><code>check-summary -Stage review / merge / final</code>，由 <code>stage-gate 6/7/10</code> 调用</td>
+                  <td>P0 写 <code>接受</code> / <code>转待办</code>，或 P0 仍 <code>未修</code> 就想合并，或 P1 <code>转待办</code> 但处置为空</td>
+                  <td><span class="badge badge--p0">FAIL</span> 阶段 6 / 7 / 10 分别拦；P0 改 <code>已修</code> 并回到阶段 5 重测后 <span class="badge badge--ok">PASS</span></td>
                 </tr>
                 <tr>
                   <td>SQL 结论“通过”必须引用证据</td>
@@ -969,7 +969,7 @@
         <div class="grid-2" style="margin-top:10px">
           <div class="card card--plum">
             <div class="title"><span class="dot"></span>硬规则</div>
-            <div class="desc"><span class="badge badge--p0">P0</span> 收尾必须 <code>已修</code>；<span class="badge badge--p1">P1</span> 必须 <code>已修 / 转待办 / 接受</code>；P0/P1 必须带 kebab-case 指纹；无问题也要保留 <code>-</code> 行。</div>
+            <div class="desc"><span class="badge badge--p0">P0</span> 收尾必须 <code>已修</code>；<span class="badge badge--p1">P1</span> / P2 必须 <code>已修 / 转待办 / 接受</code>；发现行不能写 <code>不适用</code>（只用于无问题行）；P0/P1 必须带 kebab-case 指纹；无问题也要保留 <code>-</code> 行。</div>
           </div>
           <div class="card card--teal">
             <div class="title"><span class="dot"></span>两层记录</div>
@@ -1165,7 +1165,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\upgrade-report.ps1 -
         <div class="section-head"><span class="section-num">07</span><h2>最近变化</h2></div>
         <p class="section-sub">如果对当前机制尚不熟悉，可先阅读以下七组变化；它们解释了当前入口与记录方式为何与早期版本不同。</p>
         <div class="timeline">
-          <div class="timeline-item"><div class="tl-title">评审台账</div><div class="tl-desc">summary 固定 7 列表；P0 已修、P1 有处置、指纹复用；<code>reviews.md</code> 做跨任务聚合。</div></div>
+          <div class="timeline-item"><div class="tl-title">评审台账</div><div class="tl-desc">summary 固定 7 列表；P0 合并前已修、P1、P2 有处置、指纹复用；<code>reviews.md</code> 做跨任务聚合。</div></div>
           <div class="timeline-item"><div class="tl-title">测试提速</div><div class="tl-desc">run-all 并行、六套唯一 TestRoot、<code>-Changed</code> / <code>-Suite</code>、同进程调用；全量从 sum 变 max。</div></div>
           <div class="timeline-item"><div class="tl-title">终态与模板裁剪</div><div class="tl-desc"><code>delivery_status</code> 四值、<code>linked_records</code>、<code>evidence/</code>；删除需求概述 / 与已有特性关系，影响面合并。</div></div>
           <div class="timeline-item"><div class="tl-title">开工入口</div><div class="tl-desc"><code>harness-start</code> 一条命令；<code>requireTaskStart</code> 默认 true，只在 summary 提交时校验 marker；关掉要写明原因。</div></div>
@@ -1215,7 +1215,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\upgrade-report.ps1 -
     </section>
 
     <footer>
-      <span>本页基于 Harness Lifecycle v1.36.2；单文件、离线可开。</span>
+      <span>本页基于 Harness Lifecycle v1.37.0；单文件、离线可开。</span>
       <span>详细安装 / 升级步骤以 <code>README.md</code> 与 <code>SKILL.md</code> 为准。</span>
       <span>获取：<a href="https://github.com/fengyale/harness-lifecycle" target="_blank" rel="noopener">GitHub 仓库</a> · <a href="https://skillhub.cn/skills/user_167e19d0/harness-lifecycle" target="_blank" rel="noopener">SkillHub</a></span>
     </footer>

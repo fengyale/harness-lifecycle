@@ -31,9 +31,11 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-harness.ps1 -Root D:\proj
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-harness.ps1 -Quiet
     ... -UpgradeReport            (also print the post-upgrade activation report)
+    ... -SkipRunnable             (local only: check 7 prints SKIP and counts as skip,
+                                   never pass; refused when CI/GITHUB_ACTIONS is set)
 
   EXIT CODE
-    0 = all checks passed, 1 = at least one FAIL
+    0 = all checks passed, 1 = at least one FAIL (SKIP does not change the code)
 
   NOTE
     Pure ASCII on purpose: PS 5.1 reads .ps1 as ANSI unless it carries a UTF-8 BOM,
@@ -50,6 +52,10 @@ param(
     [switch]$Quiet,
     [switch]$IgnoreHooks,
     [switch]$UpgradeReport,
+    # Local-development shortcut for the "runnable" probe (check 7): the scanner
+    # is not executed. It prints SKIP, is counted as skip (never pass), and is
+    # refused under CI so a release can never ship with the proof missing.
+    [switch]$SkipRunnable,
     [switch]$NoExit
 )
 
@@ -653,6 +659,21 @@ if (Test-Path -LiteralPath $markerPath) {
 # ----------------------------------------------------------------- 7 runnable
 # The scanner must actually run HERE. Prefer PowerShell, fall back to the python
 # twin -- otherwise "0 FAIL" would just mean "this check never executed".
+# -SkipRunnable is a local-development shortcut only: it prints SKIP, counts as
+# skip (never pass), and is refused under CI so a release cannot lose the proof.
+$skipRunnableNow = $false
+if ($SkipRunnable) {
+    # "CI=false" and "CI=0" are exported by some editors and container images;
+    # only a truthy value means "this is a CI run".
+    $ciFlag = (([string]$env:CI).Trim() -match '^(?i:1|true|yes)$') -or (([string]$env:GITHUB_ACTIONS).Trim() -match '^(?i:1|true)$')
+    if ($ciFlag) {
+        Add-Result 'runnable' 'FAIL' '-SkipRunnable is refused in CI: the scanner must really run before a release'
+    } else {
+        Add-Result 'runnable' 'SKIP' 'runnable check skipped by -SkipRunnable; re-run without it before a release'
+    }
+    $skipRunnableNow = $true
+}
+if (-not $skipRunnableNow) {
 $scanPs = Join-Path $rootPath 'scripts\red-line-scan.ps1'
 $scanPy = Join-Path $rootPath 'scripts\red-line-scan.py'
 $psHost = $null
@@ -703,6 +724,7 @@ if ($scanHollow) {
     } else {
         Add-Result 'runnable' 'FAIL' "scanner crashed (exit $scanCode): $(@($scanOut)[0])"
     }
+}
 }
 
 # ------------------------------------------------------------ 7a lesson gate
@@ -1139,6 +1161,9 @@ if (-not (Test-Path -LiteralPath $modulesRoot)) {
 $failCount = @($results | Where-Object { $_.Status -eq 'FAIL' }).Count
 $warnCount = @($results | Where-Object { $_.Status -eq 'WARN' }).Count
 $passCount = @($results | Where-Object { $_.Status -eq 'PASS' }).Count
+# SKIP is "not checked", never "passed": it is counted and printed separately so
+# a skipped runnable probe cannot masquerade as a green package.
+$skipCount = @($results | Where-Object { $_.Status -eq 'SKIP' }).Count
 
 if (-not $Quiet) {
     Write-Host ""
@@ -1148,6 +1173,7 @@ if (-not $Quiet) {
         $color = switch ($r.Status) {
             'PASS' { 'Green' }
             'WARN' { 'Yellow' }
+            'SKIP' { 'DarkGray' }
             default { 'Red' }
         }
         Write-Host ("  [{0}] {1,-12} {2}" -f $r.Status, $r.Check, $r.Detail) -ForegroundColor $color
@@ -1155,8 +1181,8 @@ if (-not $Quiet) {
     Write-Host ("-" * 70)
 }
 
-Write-Host ("RESULT pass={0} warn={1} fail={2}" -f $passCount, $warnCount, $failCount) `
-    -ForegroundColor $(if ($failCount -gt 0) { 'Red' } elseif ($warnCount -gt 0) { 'Yellow' } else { 'Green' })
+Write-Host ("RESULT pass={0} warn={1} fail={2} skip={3}" -f $passCount, $warnCount, $failCount, $skipCount) `
+    -ForegroundColor $(if ($failCount -gt 0) { 'Red' } elseif ($warnCount -gt 0 -or $skipCount -gt 0) { 'Yellow' } else { 'Green' })
 
 # Post-upgrade activation report: "installed" and "switched on" are different
 # questions, so the report is delegated instead of being re-implemented here.

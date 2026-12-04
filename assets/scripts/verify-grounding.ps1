@@ -291,12 +291,31 @@ function Get-RecentlyLoadedSkills {
 }
 $recentlyLoaded = Get-RecentlyLoadedSkills
 
+# Short content receipt. The 16-hex prefix is what a skill writes back as
+# "- verified-hash:", so both the legacy whole-file hash and the ranged hash must
+# use the same digest to stay comparable.
+function Get-ShortHash {
+    param([string]$Text)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+        $h = ([System.BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').ToLowerInvariant()
+        if ($h.Length -gt 16) { $h = $h.Substring(0, 16) }
+        return $h
+    } finally {
+        $sha.Dispose()
+    }
+}
+
 foreach ($s in $skillFiles) {
     $lines = [System.IO.File]::ReadAllLines($s.Path, [System.Text.Encoding]::UTF8)
     $seen  = @{}
     $e12   = 0
     $e0    = 0
     $e2Targets = @()
+    # Raw anchors (kept before the "#Lx-Ly" suffix is stripped) so the staleness
+    # hash can follow the cited range instead of the whole file.
+    $e2Anchors = @()
 
     # --- compilation contract: no unfilled slot, no out-of-stack technology
     $skillText = [System.IO.File]::ReadAllText($s.Path, [System.Text.Encoding]::UTF8)
@@ -470,8 +489,8 @@ foreach ($s in $skillFiles) {
         }
         # E2
         $e12++
-        $target = ($body -split ' :: ')[0].Trim()
-        $target = $target -replace '#L\d+(-L\d+)?$', ''
+        $rawTarget = ($body -split ' :: ')[0].Trim()
+        $target = $rawTarget -replace '#L\d+(-L\d+)?$', ''
         $target = $target -replace '/', '\'
         if ($target -match '[<>*$%]') {
             Add-Result 'anchors' 'WARN' "$($s.Name): [E2] anchor uses a placeholder: $target"
@@ -488,6 +507,7 @@ foreach ($s in $skillFiles) {
             $anchorFail++
         } else {
             $e2Targets += $target
+            $e2Anchors += $rawTarget
         }
     }
 
@@ -513,10 +533,12 @@ foreach ($s in $skillFiles) {
     }
 
     # --- staleness: the content behind the [E2] anchors changed after the skill
-    # was verified. The receipt is "- verified-hash: <16 hex>" (hash of every
-    # watched target, in sorted order). A date alone is not portable: a fresh
-    # clone/checkout gives every file a new mtime, so all anchors looked stale.
-    # Old skills without a hash only WARN -- never FAIL -- until one is added.
+    # was verified. The receipt is "- verified-hash: <16 hex>". Two algorithms
+    # are accepted: the legacy whole-file hash (unique target paths) and the
+    # ranged hash (one entry per anchor, "path#Ls-Le" when a range is present).
+    # A date alone is not portable: a fresh clone/checkout gives every file a
+    # new mtime, so mtime is never used to fail. Old skills without a hash only
+    # WARN -- never FAIL -- until one is added.
     $verifiedHash = ''
     foreach ($line in $lines) {
         if ($line -match '^\s*-\s*verified-hash:\s*([0-9a-fA-F]{16,})') {
@@ -528,6 +550,11 @@ foreach ($s in $skillFiles) {
     # Ordinal sort: the default culture-sensitive sort can order the same path
     # set differently on zh-CN and en-US runners, which changes the hash.
     [Array]::Sort($targets, [System.StringComparer]::Ordinal)
+
+    # Candidate A -- the legacy receipt: every unique target PATH, whole file.
+    # Its byte stream must stay identical to the pre-range implementation, or
+    # every receipt written before this change turns red on upgrade.
+    $legacyHash = ''
     if ($targets.Count -gt 0) {
         $sb = New-Object System.Text.StringBuilder
         foreach ($t in $targets) {
@@ -543,17 +570,68 @@ foreach ($s in $skillFiles) {
             [void]$sb.Append($body)
             [void]$sb.Append("`n")
         }
-        $sha = [System.Security.Cryptography.SHA256]::Create()
-        try {
-            $bytes = [System.Text.Encoding]::UTF8.GetBytes($sb.ToString())
-            $currentHash = ([System.BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').ToLowerInvariant()
-            if ($currentHash.Length -gt 16) { $currentHash = $currentHash.Substring(0, 16) }
-        } finally {
-            $sha.Dispose()
+        $legacyHash = Get-ShortHash $sb.ToString()
+    }
+
+    # Candidate B -- the ranged receipt: each anchor with a readable "#Ls-Le" is
+    # hashed over those lines only, keyed "path#Ls-Le". An anchor without a range
+    # uses the plain path and the whole file, so a skill with no ranges produces
+    # exactly the legacy byte stream (no gratuitous upgrade failure).
+    $rangedHash = ''
+    if ($e2Anchors.Count -gt 0) {
+        $entries = @{}
+        foreach ($a in $e2Anchors) {
+            $rel = (($a -split '#')[0]) -replace '/', '\'
+            $full = Join-Path $rootPath $rel
+            if (-not (Test-Path -LiteralPath $full)) { continue }
+            $key = $rel -replace '\\', '/'
+            $body = $null
+            $rm = [regex]::Match($a, '#L(\d+)(?:-L(\d+))?$')
+            if ($rm.Success) {
+                $start = [int]$rm.Groups[1].Value
+                $all = [System.IO.File]::ReadAllLines($full, [System.Text.Encoding]::UTF8)
+                # "#L12" means line 12 only; "#L12-L40" is the inclusive range.
+                # Treating the single form as "12..EOF" made appending a line at
+                # the end invalidate a receipt for an untouched line.
+                $end = if ($rm.Groups[2].Success) { [int]$rm.Groups[2].Value } else { $start }
+                if ($start -ge 1 -and $end -ge $start -and $end -le $all.Count) {
+                    $body = (@($all[($start - 1)..($end - 1)]) -join "`n")
+                    $rangeKey = if ($rm.Groups[2].Success) { '#L' + $start + '-L' + $end } else { '#L' + $start }
+                    $key = $key + $rangeKey
+                } else {
+                    # A broken anchor must not silently shrink the hash input:
+                    # name it, then fall back to the whole file.
+                    Add-Result 'stale' 'WARN' ("$($s.Name): [E2] range out of bounds ($a); the whole file is hashed instead")
+                }
+            }
+            if ($null -eq $body) {
+                $body = [System.IO.File]::ReadAllText($full, [System.Text.Encoding]::UTF8) -replace "`r`n", "`n"
+            }
+            $entries[$key] = $body
         }
-        if (-not $verifiedHash) {
+        if ($entries.Count -gt 0) {
+            $keys = [string[]]@($entries.Keys)
+            [Array]::Sort($keys, [System.StringComparer]::Ordinal)
+            $sb2 = New-Object System.Text.StringBuilder
+            foreach ($k in $keys) {
+                [void]$sb2.Append($k)
+                [void]$sb2.Append("`n")
+                [void]$sb2.Append($entries[$k])
+                [void]$sb2.Append("`n")
+            }
+            $rangedHash = Get-ShortHash $sb2.ToString()
+        }
+    }
+
+    # New receipts are written from B; an old receipt (A) keeps passing. With no
+    # resolvable target there is nothing to compare: the anchor check already
+    # reported the missing file, so do not invent a second stale failure.
+    if ($targets.Count -gt 0) {
+        $currentHash = if ($rangedHash) { $rangedHash } else { $legacyHash }
+        $matchesReceipt = ($verifiedHash -and (($legacyHash -eq $verifiedHash) -or ($rangedHash -eq $verifiedHash)))
+        if (-not $verifiedHash -and $currentHash) {
             Add-Result 'stale' 'WARN' ("$($s.Name): no verified-hash; staleness cannot be enforced (add '- verified-hash: $currentHash' after re-reading)")
-        } elseif ($currentHash -ne $verifiedHash) {
+        } elseif ($verifiedHash -and -not $matchesReceipt) {
             $shown = @($targets | Select-Object -First 3)
             $fix = 're-read the cited code, then set "- verified: ' + (Get-Date -Format 'yyyy-MM-dd') + '" and "- verified-hash: ' + $currentHash + '" in ' + $s.Path
             $detail = "$($s.Name): watched file(s) changed since verified-hash $verifiedHash (now $currentHash): $($shown -join '; ') -- $fix"

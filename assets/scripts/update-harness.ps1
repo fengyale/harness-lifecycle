@@ -111,6 +111,16 @@ $script:MergeKeys = @('required', 'requiredAnyOf', 'sqlGate', 'sqlReview', 'summ
 # whole block. Scalars and adoption flags are deliberately not in this list.
 $script:SummaryContentUnionFields = @('acceptance', 'impact', 'tasks')
 
+# reviewLedger holds two kinds of keys: the Chinese vocabulary (project-owned)
+# and the terminal-state policy (package-owned). An upgraded project already has
+# the block, so "copy when absent" never reaches it; without this list a new
+# policy key such as findingStatuses would silently never arrive, and an old
+# p2FinalStatuses could keep accepting the no-issue marker on a finding row.
+$script:ReviewLedgerPolicyFields = @('findingStatuses', 'p0ReviewStatuses', 'p0MergeStatuses', 'p0FinalStatuses', 'p1FinalStatuses', 'p2FinalStatuses')
+# ASCII-only spelling of the JSON note key ("_" + the two Chinese characters).
+# This file must stay pure ASCII: an upgraded project reads the key back as-is.
+$script:ReviewLedgerNoteKey = ('_' + [char]0x8BF4 + [char]0x660E)
+
 $rootPath = (Resolve-Path -LiteralPath $Root).Path
 $pkgPath = (Resolve-Path -LiteralPath $PackagePath).Path
 $assets = Join-Path $pkgPath 'assets'
@@ -235,6 +245,29 @@ function Get-JsonStringArray {
     return @($prop.Value | Where-Object { $null -ne $_ -and ([string]$_).Length -gt 0 } | ForEach-Object { [string]$_ })
 }
 
+# Merge one reviewLedger policy list. The package list is the base, but a project
+# may have added its own vocabulary (localized statuses) to reviewLedger.statuses;
+# replacing wholesale would reject every existing record. Keep project values
+# that are declared in its own statuses and are not the no-issue marker (which
+# must never be legal on a finding row). Empty project statuses means the block
+# is not really configured, so the package policy wins.
+function Get-MergedReviewPolicy {
+    param($SrcLedger, $DstLedger, [string]$Field)
+    $srcVals = @(Get-JsonStringArray $SrcLedger $Field)
+    if ($srcVals.Count -eq 0) { return @() }
+    $dstStatuses = @(Get-JsonStringArray $DstLedger 'statuses')
+    if ($dstStatuses.Count -eq 0) { return $srcVals }
+    $noIssue = ''
+    if ($DstLedger.PSObject.Properties['noIssueStatus']) { $noIssue = [string]$DstLedger.noIssueStatus }
+    $merged = @($srcVals)
+    foreach ($v in @(Get-JsonStringArray $DstLedger $Field)) {
+        if ($noIssue -and $v -eq $noIssue) { continue }
+        if ($dstStatuses -notcontains $v) { continue }
+        if ($merged -notcontains $v) { $merged += $v }
+    }
+    return $merged
+}
+
 # JSON config is project-owned, so the upgrade never rewrites it. It must still
 # tell the user WHAT to merge: a new required entry or the sqlGate flag that an
 # old install does not have yet is otherwise invisible.
@@ -292,6 +325,22 @@ function Get-RequiredDelta {
             # A project may disable the content checks with null (or a malformed
             # value); the merge preserves that choice instead of failing.
             $parts += 'summaryContent is null/non-object; left as-is (content checks disabled)'
+        }
+        # reviewLedger policy fields are replaced by the package value. A finding
+        # row may not end as the no-issue marker, so name the drift before it
+        # reaches an upgraded project.
+        if (($src.PSObject.Properties.Name -contains 'reviewLedger') -and
+            ($dst.PSObject.Properties.Name -contains 'reviewLedger') -and
+            ($null -ne $dst.reviewLedger) -and
+            ($dst.reviewLedger -is [pscustomobject])) {
+            foreach ($field in $script:ReviewLedgerPolicyFields) {
+                $mergedVals = @(Get-MergedReviewPolicy -SrcLedger $src.reviewLedger -DstLedger $dst.reviewLedger -Field $field)
+                if ($mergedVals.Count -eq 0) { continue }
+                $dstVals = @(Get-JsonStringArray $dst.reviewLedger $field)
+                if (($mergedVals -join '|') -ne ($dstVals -join '|')) {
+                    $parts += ('reviewLedger.' + $field + ': ' + ($dstVals -join ',') + ' -> ' + ($mergedVals -join ','))
+                }
+            }
         }
         # groundingStrict is a migration default, not a copy: a fresh install is
         # strict, but an upgraded project would go red on day one (its installed
@@ -779,6 +828,29 @@ function Merge-RequiredJson {
     if (($src.PSObject.Properties.Name -contains 'groundingStrict') -and
         -not ($cfg.PSObject.Properties.Name -contains 'groundingStrict')) {
         $cfg | Add-Member -NotePropertyName groundingStrict -NotePropertyValue $false
+    }
+    # reviewLedger: replace the package-owned policy lists (findingStatuses and
+    # the per-severity terminal states). Copying only when the block is absent
+    # left upgraded projects with the old P2 list that allowed "not applicable"
+    # on a real finding, so the template and the gate kept disagreeing there.
+    if (($src.PSObject.Properties.Name -contains 'reviewLedger') -and
+        ($cfg.PSObject.Properties.Name -contains 'reviewLedger') -and
+        ($null -ne $cfg.reviewLedger) -and
+        ($cfg.reviewLedger -is [pscustomobject])) {
+        foreach ($field in $script:ReviewLedgerPolicyFields) {
+            $srcProp = $src.reviewLedger.PSObject.Properties[$field]
+            if (-not $srcProp) { continue }
+            $mergedVals = @(Get-MergedReviewPolicy -SrcLedger $src.reviewLedger -DstLedger $cfg.reviewLedger -Field $field)
+            $dstProp = $cfg.reviewLedger.PSObject.Properties[$field]
+            if ($dstProp) { $cfg.reviewLedger.$field = $mergedVals }
+            else { $cfg.reviewLedger | Add-Member -NotePropertyName $field -NotePropertyValue $mergedVals }
+        }
+        # The explanation is package-owned prose; leaving the old one behind
+        # keeps telling readers that "not applicable" is a legal finding state.
+        $noteProp = $src.reviewLedger.PSObject.Properties[$script:ReviewLedgerNoteKey]
+        if ($noteProp) {
+            $cfg.reviewLedger | Add-Member -NotePropertyName $script:ReviewLedgerNoteKey -NotePropertyValue $noteProp.Value -Force
+        }
     }
     # Same migration default for the review ledger: an upgraded project has no
     # review table yet, so strict would fail it on day one.

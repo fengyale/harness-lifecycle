@@ -365,6 +365,22 @@ if ((Invoke-ReviewProbe 'final') -eq 0) { Write-Host "FINAL ACCEPTED A P0 THAT I
 Set-ReviewProbe '| P0 | 本次 | 转待办 | demo-p0 | p0 deferred | demo.java:3 | later |'
 if ((Invoke-ReviewProbe 'final') -eq 0) { Write-Host "FINAL ACCEPTED A DEFERRED P0" -ForegroundColor Red; $script:fail++ }
 
+# Stage 6 must not launder a P0: accepted / deferred are close-out states, and
+# at review time the only legal P0 states are open and fixed.
+Set-ReviewProbe '| P0 | 本次 | 接受 | demo-p0 | p0 accepted | demo.java:3 | accepted |'
+if ((Invoke-ReviewProbe 'review') -eq 0) { Write-Host "REVIEW ACCEPTED A P0 AS ACCEPTED" -ForegroundColor Red; $script:fail++ }
+Set-ReviewProbe '| P0 | 本次 | 转待办 | demo-p0 | p0 deferred | demo.java:3 | later |'
+if ((Invoke-ReviewProbe 'review') -eq 0) { Write-Host "REVIEW ACCEPTED A DEFERRED P0" -ForegroundColor Red; $script:fail++ }
+
+# Stage 7 is the last gate before the merge, so an open P0 must block there.
+# A fixed P0 passes, and a P1 may still be deferred with a disposition.
+Set-ReviewProbe '| P0 | 本次 | 未修 | demo-p0 | p0 open | demo.java:3 | pending |'
+if ((Invoke-ReviewProbe 'merge') -eq 0) { Write-Host "MERGE ACCEPTED AN OPEN P0" -ForegroundColor Red; $script:fail++ }
+Set-ReviewProbe '| P0 | 本次 | 已修 | demo-p0 | p0 fixed | demo.java:3 | fixed |'
+if ((Invoke-ReviewProbe 'merge') -ne 0) { Write-Host "MERGE REJECTED A FIXED P0" -ForegroundColor Red; $script:fail++ }
+Set-ReviewProbe '| P1 | 本次 | 转待办 | demo-p1 | p1 deferred | demo.java:4 | moved to backlog |'
+if ((Invoke-ReviewProbe 'merge') -ne 0) { Write-Host "MERGE REJECTED A DEFERRED P1" -ForegroundColor Red; $script:fail++ }
+
 # P1 may be deferred, but only with a disposition.
 Set-ReviewProbe '| P1 | 本次 | 转待办 | demo-p1 | p1 deferred | demo.java:4 |  |'
 if ((Invoke-ReviewProbe 'final') -eq 0) { Write-Host "DEFERRED P1 WITHOUT A DISPOSITION ACCEPTED" -ForegroundColor Red; $script:fail++ }
@@ -381,6 +397,24 @@ Set-ReviewProbe '| P1 | 本次 | 已修 | demo-empty-problem |  | demo.java:7 | 
 if ((Invoke-ReviewProbe 'review') -eq 0) { Write-Host "EMPTY PROBLEM ACCEPTED" -ForegroundColor Red; $script:fail++ }
 Set-ReviewProbe '| - | - | 不适用 | - |  |  | - |'
 if ((Invoke-ReviewProbe 'review') -eq 0) { Write-Host "EMPTY NO-ISSUE ROW ACCEPTED" -ForegroundColor Red; $script:fail++ }
+
+# "Not applicable" is the no-issue row's marker. On a finding row it must fail at
+# review time, not only at close-out: the template used to list it as a generic
+# state, so a P1 could pass stage 6 and only be rejected at stage 10.
+Set-ReviewProbe '| P1 | 本次 | 不适用 | demo-p1 | p1 marked not applicable | demo.java:8 | none |'
+if ((Invoke-ReviewProbe 'review') -eq 0) { Write-Host "REVIEW ACCEPTED P1 AS NOT APPLICABLE" -ForegroundColor Red; $script:fail++ }
+Set-ReviewProbe '| P2 | 本次 | 不适用 | demo-p2 | p2 marked not applicable | demo.java:9 | none |'
+if ((Invoke-ReviewProbe 'review') -eq 0) { Write-Host "REVIEW ACCEPTED P2 AS NOT APPLICABLE" -ForegroundColor Red; $script:fail++ }
+
+# A P2 finding may still close as accepted (or deferred); only the no-issue
+# marker was removed from the terminal vocabulary.
+Set-ReviewProbe '| P2 | 本次 | 接受 | demo-p2 | p2 accepted | demo.java:9 | accepted: cosmetic |'
+if ((Invoke-ReviewProbe 'final') -ne 0) { Write-Host "FINAL REJECTED AN ACCEPTED P2" -ForegroundColor Red; $script:fail++ }
+
+# The no-issue row itself keeps using 不适用 at every stage.
+Set-ReviewProbe '| - | - | 不适用 | - | none found | six dimensions above | - |'
+if ((Invoke-ReviewProbe 'review') -ne 0) { Write-Host "NO-ISSUE ROW REJECTED AT REVIEW" -ForegroundColor Red; $script:fail++ }
+if ((Invoke-ReviewProbe 'final') -ne 0) { Write-Host "NO-ISSUE ROW REJECTED AT FINAL" -ForegroundColor Red; $script:fail++ }
 
 # Strict=true (fresh install) rejects a missing table; strict=false only warns.
 $noTable = $tpl
@@ -407,6 +441,26 @@ if ($looseOut -notmatch '\[WARN\] review_ledger') { Write-Host "NON-STRICT MODE 
 $l1Text = $noTable -replace '(?m)(?<![A-Za-z0-9_\-])flow:[^\r\n]*', 'flow: L1'
 Set-Content -LiteralPath (Join-Path $reviewDir 'summary.md') -Value $l1Text -Encoding UTF8
 if ((Invoke-ReviewProbe 'review') -ne 0) { Write-Host "L1 WAS NOT SKIPPED BY THE REVIEW STAGE" -ForegroundColor Red; $script:fail++ }
+if ((Invoke-ReviewProbe 'merge') -ne 0) { Write-Host "L1 WAS NOT SKIPPED BY THE MERGE STAGE" -ForegroundColor Red; $script:fail++ }
+
+# Upgrade fallback: a config without findingStatuses must still reject the
+# no-issue marker on a finding row (derived from statuses minus that marker).
+$cfgOrig = [System.IO.File]::ReadAllText($cfgFile, [System.Text.Encoding]::UTF8)
+$cfgFb = $cfgOrig | ConvertFrom-Json
+$noIssueVal = [string]$cfgFb.reviewLedger.noIssueStatus
+$cfgFb.reviewLedger.PSObject.Properties.Remove('findingStatuses')
+[System.IO.File]::WriteAllText($cfgFile, (($cfgFb | ConvertTo-Json -Depth 10) + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+Set-ReviewProbe ('| P1 | 本次 | ' + $noIssueVal + ' | demo-p1 | p1 fallback | demo.java:8 | none |')
+if ((Invoke-ReviewProbe 'review') -eq 0) { Write-Host "FALLBACK ACCEPTED P1 AS NOT APPLICABLE" -ForegroundColor Red; $script:fail++ }
+
+# An old P2 final list that still carries the no-issue marker must not keep the
+# hole open at close-out.
+$cfgP2 = $cfgOrig | ConvertFrom-Json
+$cfgP2.reviewLedger.p2FinalStatuses = @(@($cfgP2.reviewLedger.p2FinalStatuses) + $noIssueVal)
+[System.IO.File]::WriteAllText($cfgFile, (($cfgP2 | ConvertTo-Json -Depth 10) + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+Set-ReviewProbe ('| P2 | 本次 | ' + $noIssueVal + ' | demo-p2 | p2 final | demo.java:9 | none |')
+if ((Invoke-ReviewProbe 'final') -eq 0) { Write-Host "OLD P2 LIST KEPT THE NO-ISSUE MARKER OPEN" -ForegroundColor Red; $script:fail++ }
+[System.IO.File]::WriteAllText($cfgFile, $cfgOrig, (New-Object System.Text.UTF8Encoding($false)))
 
 # A P1 may stay unfixed at the review stage; only final rejects it. The error
 # must say so, otherwise "cannot end as" reads like a review-stage rule and the
@@ -742,6 +796,24 @@ Set-Content -LiteralPath $sumPath -Value $sfNoneText -Encoding UTF8
 Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '6'; Feature = 'demo' } | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Host "A NONE MARKER WAS REJECTED IN THE SHORTFALL SECTION" -ForegroundColor Red; $script:fail++ }
 Set-Content -LiteralPath $sumPath -Value $sfSrc -Encoding UTF8
+
+Step 'stage 7 blocks an open P0 before the merge'
+# The close-out gate runs after the merge, so an open P0 must stop at stage 7.
+# Assert the criterion line itself: other stage-7 criteria (compile / hook) are
+# environment-dependent and would make a whole-stage exit code unreliable.
+$p0OpenRow = '| P0 | 本次 | 未修 | demo-merge-p0 | open P0 at merge | demo.java:11 | pending |'
+$p0FixedRow = '| P0 | 本次 | 已修 | demo-merge-p0 | fixed before merge | demo.java:11 | fixed |'
+$demoSum = "$proj\.harness\changes\demo\summary.md"
+$demoOrig = Get-Content -LiteralPath $demoSum -Raw -Encoding UTF8
+foreach ($case in @(@{ Row = $p0OpenRow; ExpectFail = $true }, @{ Row = $p0FixedRow; ExpectFail = $false })) {
+    $t = $demoOrig -replace '(?m)^\| - \| - \| 不适用 \|.*$', $case.Row
+    Set-Content -LiteralPath $demoSum -Value $t -Encoding UTF8
+    $sg = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '7'; Feature = 'demo' } | Out-String -Width 4096
+    $blocked = ($sg -match '\[FAIL\]\s+review-p0-closed')
+    if ($case.ExpectFail -and -not $blocked) { Write-Host "STAGE 7 ACCEPTED AN OPEN P0" -ForegroundColor Red; Write-Host $sg; $script:fail++ }
+    if (-not $case.ExpectFail -and $blocked) { Write-Host "STAGE 7 REJECTED A FIXED P0" -ForegroundColor Red; Write-Host $sg; $script:fail++ }
+}
+Set-Content -LiteralPath $demoSum -Value $demoOrig -Encoding UTF8
 
 Step 'A3+ spoof must fail'
 $s = Get-Content "$proj\.harness\changes\demo\summary.md" -Raw -Encoding UTF8

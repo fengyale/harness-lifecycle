@@ -478,6 +478,29 @@ try {
     $missingCode = $LASTEXITCODE
     Check 'a missing report script keeps the main exit code' ($missingCode -eq $noCode)
     Check 'a missing report script is reported as MISSING' ($missingOut -match [regex]::Escape('[MISSING] scripts\upgrade-report.ps1'))
+
+    # -SkipRunnable must be visible and honest: SKIP is printed, counted as skip,
+    # never turned into PASS; CI is refused so a release cannot lose the proof.
+    # This host may already export CI=true (an editor/agent shell can), so clear
+    # both markers for the local case and restore them afterwards.
+    $savedCi = $env:CI
+    $savedGh = $env:GITHUB_ACTIONS
+    try {
+        $env:CI = ''
+        $env:GITHUB_ACTIONS = ''
+        $skipOut = & powershell -NoProfile -ExecutionPolicy Bypass -File $vhScript -Root $vhRoot -SkipRunnable 2>&1 | Out-String
+        Check 'skip: runnable prints SKIP' ($skipOut -match '\[SKIP\]\s+runnable')
+        Check 'skip: runnable is not reported as PASS' (-not ($skipOut -match '\[PASS\]\s+runnable'))
+        Check 'skip: RESULT counts it separately' ($skipOut -match 'skip=[1-9]')
+        $env:CI = 'true'
+        $ciOut = & powershell -NoProfile -ExecutionPolicy Bypass -File $vhScript -Root $vhRoot -SkipRunnable 2>&1 | Out-String
+        $ciCode = $LASTEXITCODE
+        Check 'skip: refused under CI' ($ciOut -match '\[FAIL\]\s+runnable.*refused')
+        Check 'skip: the refusal is a failing run' ($ciCode -eq 1)
+    } finally {
+        $env:CI = $savedCi
+        $env:GITHUB_ACTIONS = $savedGh
+    }
 } finally {
     if (Test-Path -LiteralPath $vhRoot) { Remove-Item -LiteralPath $vhRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

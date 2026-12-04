@@ -857,6 +857,13 @@ $mmAgents = @'
 $mmSum = $tpl -replace '(?m)(?<![A-Za-z0-9_\-])touched_modules:[^\r\n]*', 'touched_modules: module-b'
 [System.IO.File]::WriteAllText("$mm\.harness\changes\demo\summary.md", $mmSum, (New-Object System.Text.UTF8Encoding($false)))
 
+# Stage 1 reads the table but never runs a command and never blocks: harness-start
+# creates the record at stage 1, so a hard FAIL here would make adoption impossible.
+$outS1 = Invoke-Harness $gate @{ Root = $mm; Stage = '1'; Feature = 'demo' } | Out-String
+if (($outS1 -match '\[PASS\]\s+module-commands') -and -not ($outS1 -match '\[FAIL\]\s+module-commands')) {
+    Write-Host 'ok: stage 1 passes when every touched module has a row'
+} else { Write-Host 'BAD: stage 1 did not pass an existing module row' -ForegroundColor Red; $fail++ }
+
 Invoke-Harness $gate @{ Root = $mm; Stage = '3'; Feature = 'demo' } | Out-Null
 Expect 'multi-module stage 3 compiles only the touched module' $LASTEXITCODE 0
 if ((Test-Path -LiteralPath "$mm\module-b.compiled") -and -not (Test-Path -LiteralPath "$mm\module-a.compiled")) {
@@ -878,6 +885,13 @@ Expect 'multi-module stage 3 blocks a touched module with no row' $LASTEXITCODE 
 if ($out -match 'no compile/test command for module module-b') {
     Write-Host 'ok: the missing-module failure names module-b'
 } else { Write-Host 'BAD: missing module-b row not reported' -ForegroundColor Red; $fail++ }
+
+# The same gap is a WARN at stage 1, so the record can be created and the row
+# added afterwards; the hard stop stays at stage 3/5/7/8.
+$outS1b = Invoke-Harness $gate @{ Root = $mm; Stage = '1'; Feature = 'demo' } | Out-String
+if (($outS1b -match '\[WARN\]\s+module-commands') -and ($outS1b -match 'module-b') -and -not ($outS1b -match '\[FAIL\]\s+module-commands')) {
+    Write-Host 'ok: stage 1 warns (never fails) about a missing module row'
+} else { Write-Host 'BAD: stage 1 did not warn about the missing module row' -ForegroundColor Red; $fail++ }
 
 # A module list prefilled from the plan is a keyword guess, not a confirmed
 # decision: a missing row is a WARN so stage 3/5/7 do not turn a guess into a
@@ -903,12 +917,35 @@ $starAgents = @'
 | 跑全部测试 | * | cmd /c echo star>module-star.tested |
 '@
 [System.IO.File]::WriteAllText("$mm\AGENTS.md", $starAgents, (New-Object System.Text.UTF8Encoding($true)))
+# A * row also satisfies the stage 1 read-only probe.
+$outS1c = Invoke-Harness $gate @{ Root = $mm; Stage = '1'; Feature = 'demo' } | Out-String
+if (($outS1c -match '\[PASS\]\s+module-commands') -and -not ($outS1c -match '\[FAIL\]\s+module-commands')) {
+    Write-Host 'ok: stage 1 accepts a * default row'
+} else { Write-Host 'BAD: stage 1 did not accept the * row' -ForegroundColor Red; $fail++ }
 Remove-Item -LiteralPath "$mm\module-star.compiled" -Force -ErrorAction SilentlyContinue
 Invoke-Harness $gate @{ Root = $mm; Stage = '3'; Feature = 'demo' } | Out-Null
 Expect 'multi-module stage 3 falls back to the * row' $LASTEXITCODE 0
 if (Test-Path -LiteralPath "$mm\module-star.compiled") {
     Write-Host 'ok: module-b used the * compile row'
 } else { Write-Host 'BAD: the * row did not run for module-b' -ForegroundColor Red; $fail++ }
+
+# A placeholder command is not coverage: stage 5 treats "<...>" as SKIP/FAIL, so
+# stage 1 must warn instead of claiming the module is covered.
+$phAgents = @'
+# mm project
+
+## 必跑命令
+
+| 用途 | 模块 | 命令 |
+| --- | --- | --- |
+| 编译 / 类型检查 | module-b | <compile module-b> |
+| 跑全部测试 | module-b | <test module-b> |
+'@
+[System.IO.File]::WriteAllText("$mm\AGENTS.md", $phAgents, (New-Object System.Text.UTF8Encoding($true)))
+$outS1d = Invoke-Harness $gate @{ Root = $mm; Stage = '1'; Feature = 'demo' } | Out-String
+if (($outS1d -match '\[WARN\]\s+module-commands') -and -not ($outS1d -match '\[PASS\]\s+module-commands')) {
+    Write-Host 'ok: stage 1 does not count a placeholder row as coverage'
+} else { Write-Host 'BAD: stage 1 accepted a placeholder module row' -ForegroundColor Red; $fail++ }
 
 # A two-column table still runs its single command, but the detail warns that a
 # module column is needed. That warning must not block (upgrade compatibility).

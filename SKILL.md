@@ -400,7 +400,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stage-gate.ps1 -Stag
 - **收尾**：`scripts\stage-gate.ps1 -All -Feature <name>`（单跑 `-Stage 10` 不算收尾；`-All` 先刷新 `.harness/lessons.md` / `reviews.md` 索引，再跑 lesson 门禁）
 - **复盘 / 删技能**：`scripts\metrics.ps1 -Days 28`（四指标：一次通过率 / 门禁往返 / lead time / 复用率；无数据标 `n/a` / `unknown`，`-SelfTest` 自检）
 
-> 评审结论写进 `summary.md`「评审结论」的固定 7 列表（严重度 / 范围 / 状态 / 指纹 / 问题 / 证据 / 处置）；P0 必须 `已修`，P1 必须有处置，P0/P1 的指纹先查 `.harness/reviews.md` 复用。
+> 评审结论写进 `summary.md`「评审结论」的固定 7 列表（严重度 / 范围 / 状态 / 指纹 / 问题 / 证据 / 处置）；P0 在阶段 6 只允许 `未修` / `已修`、阶段 7 合并前必须 `已修`，P1 / P2 必须有处置（`已修` / `转待办` / `接受`）；发现行不能写 `不适用`（只用于无问题行）；P0/P1 的指纹先查 `.harness/reviews.md` 复用。
 
 ### 2.4 升级已有项目（**不是重装**）
 

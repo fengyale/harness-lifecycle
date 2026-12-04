@@ -266,7 +266,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 2. `request-analysis` 命中 → 补齐 `summary.md` 的需求 / 验收 / 影响面 / 任务拆分
 3. 动代码时 `coding-skill` 命中"开始写代码" → 正文指向 `编码规范.md` 和订单模块卡，这时才读这两份；改完先跑 `suggest-flow.ps1`，用它的 `flow:` / `touched_modules:` 校正记录
 4. 涉及 SQL → `sql-review` 命中 → 按正文查 `数据模型.md`、跑 `EXPLAIN`、把四层结论写进 `sql_review:`；结论写「通过」时四层不得留「未验证」，引用的证据路径必须存在、数据源必须在编译后的绑定里
-5. 合并前 `expert-reviewer` 命中 → 评审结论写回 `summary.md` 的「评审结论」表（严重度 / 范围 / 状态 / 指纹 / 问题 / 证据 / 处置），P0 必须已修、P1 必须有处置
+5. 合并前 `expert-reviewer` 命中 → 评审结论写回 `summary.md` 的「评审结论」表（严重度 / 范围 / 状态 / 指纹 / 问题 / 证据 / 处置），P0 合并前必须已修、P1 / P2 必须有处置（`已修` / `转待办` / `接受`）
 6. 提交时 `pre-commit` 校验 summary 字段与三节内容（验收标准/影响面/任务拆分留占位符即拒）、SQL 结论（含"结论通过但四层未验证"的矛盾），并核对 L1 声明是否真的只有 1 文件 / 30 行；阶段 10 校验 `corrections` / `impl_corrections` / `lesson_id` / `sql_review` / `delivery_status` / `linked_records`，并要求人工确认晋升的检查真的会因该教训变红
 
 保证它不退化成"看运气"的是三件事：
@@ -301,7 +301,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 | 严重度 | 范围 | 状态 | 指纹 | 问题 | 证据 | 处置 |
 | --- | --- | --- | --- | --- | --- | --- |
 
-- P0 必须 `已修`；P1 必须有处置（`已修` / `转待办` / `接受`）；
+- P0 必须 `已修`；P1 / P2 必须有处置（`已修` / `转待办` / `接受`）；发现行不能写 `不适用`（它只用于无问题行）；
 - P0 / P1 必须带 kebab-case 指纹，写前先查 `.harness/reviews.md`，同一问题复用同一指纹；
 - `.harness/reviews.md` 是 `metrics.ps1` 生成的跨任务索引（团队共享），收尾时刷新；
 - **发现必须闭环**：索引带 `unresolved` 列，按**最新状态**判定（不是「出现过」）。阶段 10 的 `open-p0-findings` 只要还有未修的 P0 就 BLOCKED；`metrics.ps1` 的结论区直接点名仍 open 的 P0/P1——「记了一笔然后没人管」现在可观测；

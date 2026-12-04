@@ -26,7 +26,11 @@
                            breakdown (a table of placeholders is not content)
     review   stage 6     : the review table under the review section only
                            (P0/P1/P2 rows, fingerprints, evidence); a row that
-                           is not fixed yet is allowed here; nothing else runs
+                           is not fixed yet is allowed here, but a P0 may only
+                           be open or fixed -- accepted / deferred are close-out
+                           states; nothing else runs
+    merge    stage 7     : the same table before the merge: every P0 must already
+                           be fixed (P1/P2 may still be deferred / accepted)
     final    task close  : the same, plus corrections / impl_corrections as real
                            numbers, lesson_id and sql_review
 
@@ -35,6 +39,10 @@
     reviewLedger, because the enum values are Chinese and this file is ASCII.
     reviewLedgerStrict=true (fresh install) fails when the table is missing;
     false (upgraded project) only warns. A malformed table always fails.
+    Status vocabulary: a finding row (P0/P1/P2) may only use findingStatuses at
+    any stage; noIssueStatus ("not applicable") belongs to the "-" no-issue row.
+    At final, P0 must be fixed and P1/P2 must be dispositioned, so the no-issue
+    marker is stripped from every per-severity final list.
 
   SKILL COVERAGE
     loaded_skills names are checked against .harness/skills/; an unknown name
@@ -59,7 +67,7 @@ param(
     [string]$Root = (Get-Location).Path,
     [string]$Feature = '',
     [string]$File = '',
-    [ValidateSet('initial', 'final', 'review')]
+    [ValidateSet('initial', 'final', 'review', 'merge')]
     [string]$Stage = 'final',
     [switch]$OnlySqlReview,
     [switch]$Quiet,
@@ -668,6 +676,17 @@ function Assert-ReviewLedger {
     $noSev = [string](Get-ReviewCfg 'noIssueSeverity')
     $noScope = [string](Get-ReviewCfg 'noIssueScope')
     $noStatus = [string](Get-ReviewCfg 'noIssueStatus')
+    # A finding row has four legal states. "Not applicable" is the no-issue row's
+    # marker, not a way to close a real finding; allowing it here is what let a
+    # P1 pass stage 6 and only fail at final.
+    $findingList = @(Get-ReviewList 'findingStatuses')
+    if ($findingList.Count -eq 0) {
+        # Upgraded projects may still carry only the old union vocabulary.
+        $findingList = @($statusList | Where-Object { $_ -and ($_ -ne $noStatus) })
+    }
+    if ($findingList.Count -eq 0) {
+        Write-Host '[WARN] review_ledger: no finding statuses configured; status values are not checked' -ForegroundColor Yellow
+    }
     $fpPattern = [string](Get-ReviewCfg 'fingerprintPattern')
     $expectedCols = @(Get-ReviewList 'columns').Count
     if ($expectedCols -le 0) { $expectedCols = 7 }
@@ -713,7 +732,9 @@ function Assert-ReviewLedger {
         if (Test-Placeholder $problem) { Add-Fail 'review_ledger' 'a review row needs a problem statement' }
         if ($sevList -notcontains $sev) { Add-Fail 'review_ledger' ("severity '$sev' is not one of: " + ($sevList -join ', ')) }
         if ($scopeList -notcontains $scope) { Add-Fail 'review_ledger' ("scope '$scope' is not one of: " + ($scopeList -join ', ')) }
-        if ($statusList -notcontains $status) { Add-Fail 'review_ledger' ("status '$status' is not one of: " + ($statusList -join ', ')) }
+        if ($findingList.Count -gt 0 -and $findingList -notcontains $status) {
+            Add-Fail 'review_ledger' ("status '$status' is not one of: " + ($findingList -join ', ') + " -- '$noStatus' is reserved for the no-issue row")
+        }
 
         if ($sev -eq 'P0' -or $sev -eq 'P1') {
             # Parenthesize the command call: Test-Placeholder $fp -or ... would
@@ -726,11 +747,47 @@ function Assert-ReviewLedger {
             }
         }
 
+        # Stage 6 may leave a finding open, but it must not launder a P0: at
+        # review a P0 is either still open or already fixed. "Accepted" and
+        # "deferred" are close-out vocabulary; allowing them here let a P0 pass
+        # stage 6 and reach the merge before any gate looked at it again.
+        if ($Mode -eq 'review' -and $sev -eq 'P0') {
+            $p0Review = @(Get-ReviewList 'p0ReviewStatuses')
+            if ($p0Review.Count -eq 0) {
+                Write-Host '[WARN] review_ledger: p0ReviewStatuses not configured; P0 review states are not restricted' -ForegroundColor Yellow
+            } elseif ($p0Review -notcontains $status) {
+                Add-Fail 'review_ledger' ("P0 cannot be '$status' at review; allowed: " + ($p0Review -join ', ') + " -- a P0 is fixed, never accepted or deferred")
+            }
+        }
+
+        # Stage 7 is the last gate before the merge. A P0 that is still open here
+        # would land on the main branch, and the close-out gate runs after the
+        # merge, so checking it only at final is too late.
+        if ($Mode -eq 'merge' -and $sev -eq 'P0') {
+            $p0Merge = @(Get-ReviewList 'p0MergeStatuses')
+            if ($p0Merge.Count -eq 0) { $p0Merge = @(Get-ReviewList 'p0FinalStatuses') }
+            $p0Merge = @($p0Merge | Where-Object { $_ -and ($_ -ne $noStatus) })
+            if ($p0Merge.Count -eq 0) {
+                Add-Fail 'review_ledger' 'P0 has no legal merge status configured; add one to p0MergeStatuses'
+            } elseif ($p0Merge -notcontains $status) {
+                Add-Fail 'review_ledger' ("P0 cannot be merged as '$status'; fix it, re-run stage 5 and stage 6, then merge. Allowed: " + ($p0Merge -join ', '))
+            }
+        }
+
         if ($Mode -eq 'final') {
             $finalList = @()
             if ($sev -eq 'P0') { $finalList = @(Get-ReviewList 'p0FinalStatuses') }
             elseif ($sev -eq 'P1') { $finalList = @(Get-ReviewList 'p1FinalStatuses') }
             elseif ($sev -eq 'P2') { $finalList = @(Get-ReviewList 'p2FinalStatuses') }
+            # An upgraded project may still carry the old P2 list that included
+            # the no-issue marker. Strip it: a finding cannot end as "not
+            # applicable", so the project's stale JSON cannot keep the hole open.
+            $finalList = @($finalList | Where-Object { $_ -and ($_ -ne $noStatus) })
+            if ($finalList.Count -eq 0) {
+                # Fail closed: a per-severity list that collapses to nothing
+                # would otherwise turn the close-out rule into a silent no-op.
+                Add-Fail 'review_ledger' ("$sev has no legal final status configured; add one to " + $sev.ToLowerInvariant() + "FinalStatuses")
+            }
             if ($finalList.Count -gt 0 -and $finalList -notcontains $status) {
                 Add-Fail 'review_ledger' ("$sev cannot end as '$status'; allowed: " + ($finalList -join ', ') + " -- the review stage may leave P1 unfixed; final is where it must be dispositioned")
             }
@@ -765,6 +822,17 @@ if ($Stage -eq 'review') {
         Complete-Harness 1
     }
     if (-not $Quiet) { Write-Host '[OK] review ledger valid' }
+    Complete-Harness 0
+}
+
+if ($Stage -eq 'merge') {
+    Assert-ReviewLedger -Mode 'merge'
+    if ($fails.Count -gt 0) {
+        foreach ($f in $fails) { Write-Host "[FAIL] $f" }
+        Write-Host "check-summary: $($fails.Count) fail(s)"
+        Complete-Harness 1
+    }
+    if (-not $Quiet) { Write-Host '[OK] review ledger closed for merge' }
     Complete-Harness 0
 }
 

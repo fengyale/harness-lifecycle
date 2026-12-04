@@ -37,6 +37,7 @@
 
 > **多模块项目**：在上表加一列「模块」，表头为 `| 用途 | 模块 | 命令 |`；模块名必须与 `.harness/modules/` 的卡片名一致，`*` 表示任何模块都适用的默认行。
 > `stage-gate` 的阶段 3/5/7/8 会按 `summary.md` 的 `touched_modules` 取并集，逐个模块跑对应的编译 / 测试命令。
+> 阶段 1 只读比对这张表：`touched_modules` 里的模块缺行只报 WARN（不阻塞建记录），真正的拦截在 3/5/7/8。
 > 缺该模块的行且没有 `*` 行 → FAIL；只有单条命令、没有模块列的旧表只 WARN，并提示补模块列。
 > 有模块列但 `touched_modules` 为空 / none 且没有 `*` 行 → 同样 FAIL；默认行必须写 `*`，模块列留空不等于 `*`。
 
@@ -44,6 +45,7 @@
 
 > 图例：**🔴 红线（零容忍）｜🟡 强烈建议**。全项目统一使用这两个标记。
 > 每条红线都必须**能用脚本判定**（给出搜索动作），否则它只是口号。
+> 引导优先，门禁殿后：引导默认不写，同一条第二次出现才写；门禁是最后手段，但一旦上了就必须真的判，失败要自带下一步（命令 / 要改的行 / 正确写法）。
 > **编号必须与 `scripts/red-line-rules.json`、`.harness/rules/编码规范.md` 的「红线汇总」一一对应，不许跳号。**
 
 | # | 红线 | 检查方法（可执行） |
@@ -186,6 +188,6 @@
 - **涉及 SQL 必评审**：新增/修改 SQL、加索引、改分页或批量写入时，**已装 `sql-review` 就必须加载它**并按步骤评估；未装时按 `.harness/rules/SQL评审规范.md` 手工评审。两种情况都要写 `sql_review:`，含正确性四层（语法 / 结构 / 绑定 / 结果）与执行计划结论；**四层里有「未验证」时结论不得写「通过」**，结论为「通过 / 已改写」时必须引用 `.harness/changes/` 下本特性 `sql-review/` 里真实存在的证据文件（EXPLAIN 或结果摘要），只写通过不引用路径会在阶段 10 FAIL；引用的证据路径必须真实存在；stage-gate 阶段 10 校验（**涉及 SQL 的改动合并前就要跑**），缺则不能收尾
 - **禁止在未加载对应技能时凭印象编码**——先查 `.harness/skills/README.md`；清单里没有的技能按“技能缺失”处理并说明
 - **任务摘要必须可判定**：L2/L3 的 `summary.md` 由 `scripts/check-summary.ps1` 校验；**pre-commit 查档位 / 加载技能 / 触及模块，外加验收标准、影响面（或技术变更清单）、任务拆分的真实内容**（模板占位符算未填）；`corrections` / `impl_corrections` / `lesson_id` / `sql_review` / `delivery_status` / `linked_records` 由 `stage-gate` 阶段 10 查——它们做完才知道，`delivery_status` 为 `已部署` 时还要求部署记录有真实一行；`linked_records` 有跨仓时写 `repo:path` 或 URL，无跨仓写 `-`，整行缺失视为单仓（不算未完成），但占位符会 FAIL。L1 的 `_small.md` 行由 `metrics.ps1` 解析，字段不全或写坏会报 malformed，且 pre-commit 会按实际 diff 核对 L1 声明（>1 文件或 >30 行直接拒绝）。**缺字段或留占位符 = 任务未完成**
-- **评审发现必须落表**：评审结论写进 `summary.md`「评审结论」表（严重度 / 范围 / 状态 / 指纹 / 问题 / 证据 / 处置）；P0 必须 `已修`，P1 必须有处置（`已修` / `转待办` / `接受`）；P0/P1 必须带 kebab-case 指纹，写前先查 `.harness/reviews.md` 复用同一指纹
+- **评审发现必须落表**：评审结论写进 `summary.md`「评审结论」表（严重度 / 范围 / 状态 / 指纹 / 问题 / 证据 / 处置）；P0 合并前必须 `已修`（阶段 6 允许 `未修`，`接受` / `转待办` 任何时候都不合法），P1 / P2 必须有处置（`已修` / `转待办` / `接受`）；发现行不能用 `不适用`（它只用于无问题行）；P0/P1 必须带 kebab-case 指纹，写前先查 `.harness/reviews.md` 复用同一指纹
 - **源码提交必须能归因到记录**：特性名按 `HARNESS_TASK=特性名` → `check-summary -Feature 特性名` 自动写入的 `.git/harness-current-task` → `.harness/changes/` 下唯一目录 的顺序解析，**与分支名无关**；HEAD 需已有该特性的 `summary.md`，或同提交带 summary / `_small.md` 行；L0 与一次性导入用 `HARNESS_ALLOW_NO_RECORD=1` 显式放行
 - **提交信息用中文**：格式为 `type(scope): 中文说明`，type 取 feat / fix / refactor / test / docs / chore；标题与正文用中文写清「为什么改」，代码、命令、路径、标识符保留原文。提交日志是团队要读的文档，不写英文句子

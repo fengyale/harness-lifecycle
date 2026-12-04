@@ -39,3 +39,8 @@
 #     # in tests/test-update.ps1:
 #     # lesson: gate-binding-too-strict
 #     # fails-when: the merge replaces a project rule name with the template cell
+#
+# Guidance-only promotion (no runtime enforcement by design): the check is the
+# skill body that must contain the rule. Metrics verifies the id and the
+# fails-when claim, not that a machine blocks it.
+per-endpoint-enumeration :: check=.harness/skills/main-dev/request-analysis/SKILL.md::multi-endpoint requirements enumerate every endpoint/page before coding :: gate=skill

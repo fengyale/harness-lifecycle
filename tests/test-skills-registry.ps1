@@ -392,6 +392,96 @@ $noHash = @([System.IO.File]::ReadAllLines($staleFile, [System.Text.Encoding]::U
 $g = Invoke-Harness "$proj\scripts\verify-grounding.ps1" @{ Root = $proj } | Out-String
 Check 'old format without a hash only warns' (($LASTEXITCODE -eq 0) -and ($g -match 'no verified-hash') -and (-not ($g -match '\[FAIL\]\s+stale')))
 
+Step 'stale: a ranged anchor follows the cited lines, a legacy receipt still passes'
+# "path#L2-L3" must hash only those lines: editing line 1 (outside) is not stale,
+# editing line 3 (inside) is. The pre-range whole-file receipt keeps passing so an
+# upgrade does not turn every loaded skill red on day one.
+$rangeSrc = "$proj\src\Range.java"
+[System.IO.File]::WriteAllLines($rangeSrc, @('// header', 'class Range {', '    int value = 1;', '}'), (New-Object System.Text.UTF8Encoding($false)))
+$rangeDir = New-Skill 'main-dev' 'range-probe' 'range-probe'
+$rangeFile = Join-Path $rangeDir 'SKILL.md'
+New-Item -ItemType Directory -Force -Path "$proj\.harness\changes\t-range" | Out-Null
+$rangeSummary = @('# range probe', '', ('- ' + $lbl + '`loaded_skills: range-probe`'))
+[System.IO.File]::WriteAllLines("$proj\.harness\changes\t-range\summary.md", $rangeSummary, (New-Object System.Text.UTF8Encoding($false)))
+
+function Get-Sha16([string]$Text) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $h = ([System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Text))) -replace '-', '').ToLowerInvariant()
+        return $h.Substring(0, 16)
+    } finally { $sha.Dispose() }
+}
+function Write-RangeSkill([string]$Hash) {
+    $body = @(
+        '---',
+        'name: range-probe',
+        'description: demo skill for the ranged hash test',
+        '---',
+        '',
+        '# range probe',
+        '- [E2] src/Range.java#L2-L3 :: proves the cited range',
+        ('- verified-hash: ' + $Hash)
+    )
+    [System.IO.File]::WriteAllLines($rangeFile, $body, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+$rangeAll = [System.IO.File]::ReadAllText($rangeSrc, [System.Text.Encoding]::UTF8) -replace "`r`n", "`n"
+Write-RangeSkill (Get-Sha16 ("src/Range.java`n" + $rangeAll + "`n"))
+$g = Invoke-Harness "$proj\scripts\verify-grounding.ps1" @{ Root = $proj } | Out-String
+Check 'a legacy whole-file receipt is still accepted' ($LASTEXITCODE -eq 0)
+
+$rangeLines = [System.IO.File]::ReadAllLines($rangeSrc, [System.Text.Encoding]::UTF8)
+$rangeHash = Get-Sha16 ("src/Range.java#L2-L3`n" + ((@($rangeLines[1..2])) -join "`n") + "`n")
+Write-RangeSkill $rangeHash
+$g = Invoke-Harness "$proj\scripts\verify-grounding.ps1" @{ Root = $proj } | Out-String
+Check 'a ranged receipt passes' ($LASTEXITCODE -eq 0)
+
+$rangeLines[0] = '// header changed'
+[System.IO.File]::WriteAllLines($rangeSrc, $rangeLines, (New-Object System.Text.UTF8Encoding($false)))
+$g = Invoke-Harness "$proj\scripts\verify-grounding.ps1" @{ Root = $proj } | Out-String
+Check 'a change outside the cited range stays clean' ($LASTEXITCODE -eq 0)
+
+$rangeLines = [System.IO.File]::ReadAllLines($rangeSrc, [System.Text.Encoding]::UTF8)
+$rangeLines[2] = '    int value = 2;'
+[System.IO.File]::WriteAllLines($rangeSrc, $rangeLines, (New-Object System.Text.UTF8Encoding($false)))
+$g = Invoke-Harness "$proj\scripts\verify-grounding.ps1" @{ Root = $proj } | Out-String
+Check 'a change inside the cited range goes stale' (($LASTEXITCODE -eq 1) -and ($g -match '\[FAIL\]\s+stale'))
+
+# Restore the file and its receipt so the later strict-mode cases stay clean.
+[System.IO.File]::WriteAllLines($rangeSrc, @('// header', 'class Range {', '    int value = 1;', '}'), (New-Object System.Text.UTF8Encoding($false)))
+Write-RangeSkill $rangeHash
+
+# A single-line anchor "#L2" covers line 2 only. Appending a line at the end must
+# not invalidate the receipt (the old fallback hashed 2..EOF and did).
+$rangeLines = [System.IO.File]::ReadAllLines($rangeSrc, [System.Text.Encoding]::UTF8)
+$singleHash = Get-Sha16 ("src/Range.java#L2`n" + $rangeLines[1] + "`n")
+$singleBody = @(
+    '---',
+    'name: range-probe',
+    'description: demo skill for the ranged hash test',
+    '---',
+    '',
+    '# range probe',
+    '- [E2] src/Range.java#L2 :: proves one line',
+    ('- verified-hash: ' + $singleHash)
+)
+[System.IO.File]::WriteAllLines($rangeFile, $singleBody, (New-Object System.Text.UTF8Encoding($false)))
+$g = Invoke-Harness "$proj\scripts\verify-grounding.ps1" @{ Root = $proj } | Out-String
+Check 'a single-line anchor passes' ($LASTEXITCODE -eq 0)
+[System.IO.File]::AppendAllText($rangeSrc, "// tail`n", (New-Object System.Text.UTF8Encoding($false)))
+$g = Invoke-Harness "$proj\scripts\verify-grounding.ps1" @{ Root = $proj } | Out-String
+Check 'appending outside a single-line anchor stays clean' ($LASTEXITCODE -eq 0)
+$rangeLines = [System.IO.File]::ReadAllLines($rangeSrc, [System.Text.Encoding]::UTF8)
+$rangeLines[1] = 'class Range2 {'
+[System.IO.File]::WriteAllLines($rangeSrc, $rangeLines, (New-Object System.Text.UTF8Encoding($false)))
+$g = Invoke-Harness "$proj\scripts\verify-grounding.ps1" @{ Root = $proj } | Out-String
+Check 'changing the single anchored line goes stale' (($LASTEXITCODE -eq 1) -and ($g -match '\[FAIL\]\s+stale'))
+
+# Remove the probe so later registry checks do not see an unindexed skill.
+Remove-Item -LiteralPath $rangeDir -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$proj\.harness\changes\t-range" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $rangeSrc -Force -ErrorAction SilentlyContinue
+
 Step 'groundingStrict: an ungrounded skill fails only when switched on'
 $strictCfg = (Get-Content -LiteralPath $fixtureCfgPath -Raw -Encoding UTF8) | ConvertFrom-Json
 $strictCfg.groundingStrict = $true

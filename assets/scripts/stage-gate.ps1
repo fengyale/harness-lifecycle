@@ -134,6 +134,7 @@ $stageDefs = @(
         @{ Id='summary-exists';       Kind='AUTO';  Text='summary.md exists under .harness/changes/<feature>/' },
         @{ Id='summary-sections';     Kind='AUTO';  Text='summary.md has what / why sections' },
         @{ Id='summary-fields-initial'; Kind='AUTO'; Text='summary.md records flow / loaded_skills / touched_modules and real acceptance, impact and task content' },
+        @{ Id='module-commands';      Kind='AUTO';  Text='touched modules have a compile/test row in AGENTS.md (read-only; a missing row is WARN here, the hard stop is stage 3/5/7/8)' },
         @{ Id='acceptance-checkable'; Kind='HUMAN'; Text='every acceptance criterion is verifiable' }
     )
     New-Stage '2' 'solution design' @(
@@ -166,6 +167,7 @@ $stageDefs = @(
         @{ Id='six-dimensions';  Kind='HUMAN'; Text='all review dimensions were concluded' }
     )
     New-Stage '7' 'merge (quality gate)' @(
+        @{ Id='review-p0-closed'; Kind='AUTO'; Text='no P0 is still open at merge (fix it, re-run stage 5/6, then merge)' },
         @{ Id='compiles';    Kind='AUTO';  Text='compile / type-check command from AGENTS.md exits 0 (placeholder row -> SKIP, missing row -> BLOCKED)' },
         @{ Id='tests-green'; Kind='AUTO';  Text='test command from AGENTS.md exits 0; missing/placeholder row needs test_skip_reason (WARN), otherwise BLOCKED' },
         @{ Id='red-lines';   Kind='AUTO'; Text='staged increment is scanned when present; otherwise the last pre-commit scan record (missing record -> WARN)' },
@@ -853,6 +855,48 @@ function Test-Criterion {
         'summary-fields-initial' {
             return Test-SummaryFields -FeatureName $FeatureName -ProjectRoot $ProjectRoot -GateStage 'initial'
         }
+        'module-commands' {
+            # Early warning, never a hard stop: stage 1 must stay able to create
+            # the record (harness-start exits non-zero on FAIL), and running the
+            # real commands here would contradict "stage 1 compiles nothing".
+            # This only reads the AGENTS.md table; stage 3/5/7/8 owns the FAIL.
+            if (-not $summary) { return @{ Ok=$true; Detail='no summary.md yet' } }
+            if (Test-InvestigationSummary -Text $summary) { return @{ Ok=$true; Detail='investigation record: module commands not required' } }
+            $touched = @(Get-TouchedModules -FeatureName $FeatureName)
+            $table = Get-AgentsCommandTable -ProjectRoot $ProjectRoot -SectionNames $RULES.agentsCommandSection
+            if (-not $table -or $table.Rows.Count -eq 0) {
+                return @{ Ok=$true; Warn=$true; Detail='AGENTS.md has no run-commands table yet; the compile/test gate will block at stage 3/5' }
+            }
+            if (-not $table.HasModuleColumn) {
+                return @{ Ok=$true; Warn=$true; Detail='single command row (no module column); per-module coverage starts at stage 3/5' }
+            }
+            # Only compile/test rows count, and a placeholder row is not coverage:
+            # stage 5 treats "<...>" as SKIP/FAIL, so accepting it here would be a
+            # stage 1 PASS that stage 5 immediately contradicts.
+            $keywords = @(@($RULES.agentsCommandPurpose.compile) + @($RULES.agentsCommandPurpose.test))
+            $rows = @($table.Rows | Where-Object {
+                (Test-PurposeMatch -Purpose $_.Purpose -Keywords $keywords) -and
+                -not (Test-PlaceholderCommand -RawCell $_.Command -SkipMarkers $RULES.commandSkipMarkers -SkipExact $RULES.commandSkipExact)
+            })
+            if ($rows.Count -eq 0) {
+                return @{ Ok=$true; Warn=$true; Detail='no real compile/test rows in AGENTS.md; the hard stop is stage 3/5' }
+            }
+            $star = @($rows | Where-Object { Test-IsAllModule $_.Module })
+            if ($touched.Count -eq 0) {
+                if ($star.Count -gt 0) { return @{ Ok=$true; Detail='no touched modules; the * default row covers stage 5' } }
+                # Same input stage 5 blocks on: surface it early without blocking.
+                return @{ Ok=$true; Warn=$true; Detail='touched_modules is empty/none and the table has no * row; stage 5 will block' }
+            }
+            $missing = @()
+            foreach ($mod in $touched) {
+                $hit = @($rows | Where-Object { $_.Module -and (($_.Module.Trim()) -eq $mod) })
+                if ($hit.Count -eq 0 -and $star.Count -eq 0) { $missing += $mod }
+            }
+            if ($missing.Count -gt 0) {
+                return @{ Ok=$true; Warn=$true; Detail=("no compile/test row for module(s): " + ($missing -join ', ') + " -- add a row or * in AGENTS.md before stage 3/5") }
+            }
+            return @{ Ok=$true; Detail='every touched module has a command row (or a * default)' }
+        }
         'summary-fields-final' {
             return Test-SummaryFields -FeatureName $FeatureName -ProjectRoot $ProjectRoot -GateStage 'final'
         }
@@ -893,6 +937,21 @@ function Test-Criterion {
             # Delegated to check-summary -Stage review: the review stage allows a
             # row that is not fixed yet, final decides whether every P0/P1 closes.
             return Test-SummaryFields -FeatureName $FeatureName -ProjectRoot $ProjectRoot -GateStage 'review'
+        }
+        'review-p0-closed' {
+            # Stage 7 is the last gate before the merge, so an open P0 must stop
+            # here; the close-out gate runs after the merge and is too late.
+            # L1 has no record (or a record without a review table), so it is a
+            # documented WARN rather than a block.
+            $text = Get-SummaryText -FeatureName $FeatureName
+            if (-not $text) {
+                return @{ Ok=$true; Warn=$true; Detail='no summary.md (L1 record); no review ledger to close before merge' }
+            }
+            $flow = [regex]::Match($text, '(?m)(?<![A-Za-z0-9_\-])flow:\s*`?\s*(L[0-3])')
+            if ($flow.Success -and $flow.Groups[1].Value -eq 'L1') {
+                return @{ Ok=$true; Warn=$true; Detail='flow L1: no review ledger to close before merge' }
+            }
+            return Test-SummaryFields -FeatureName $FeatureName -ProjectRoot $ProjectRoot -GateStage 'merge'
         }
         'shortfall-listed' {
             if (-not $summary) { return @{ Ok=$false; Detail='no summary.md' } }
