@@ -186,15 +186,17 @@ AGENTS.md                    the only resident file (keep it thin, per-turn-only
 scripts/                     probe, scan, stage gate, field checks, metrics, skills index sync, uninstall
 ```
 
-### Multi-module: compile and test per module
+### Multi-module: compile once, test per module
 
 The command table in `AGENTS.md` may carry an optional module column: `| purpose | module | command |`. Module names match the cards under `.harness/modules/`; `*` is the default row that applies to every module.
 
-- Stages 3/5/7/8 union the `touched_modules` in `summary.md` and run each module's compile / test command;
-- a module with no row and no `*` row is a FAIL; an empty / none `touched_modules` with no `*` row fails too;
-- an old table with one command and no module column is only a WARN and asks for the column.
+- write a single `*` compile / type-check row when every module uses the same parameters; do not repeat `-pl ... -am` per module (it rebuilds upstream);
+- stages 3/5/7/8 union the `touched_modules` in `summary.md`; compile runs the `*` row, tests run per module (a `*` test row degrades to the full reactor and is slower);
+- test rows must cover every module that can appear in `touched_modules`; a missing row with no `*` is a FAIL;
+- an empty / none `touched_modules` with no `*` row fails too;
+- an old single-command table without a module column is only a WARN and asks for the column.
 
-A single-module project keeps one row per command; do not hide every module behind one fixed command — a multi-module change then only runs one of them.
+A single-module project keeps one row per command; for tests, do not hide every module behind one fixed command — a multi-module change then only runs one of them.
 
 ### Module cards stay fresh too
 

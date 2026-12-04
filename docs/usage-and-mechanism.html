@@ -997,13 +997,13 @@
           </div>
         </div>
 
-        <h3>多模块：按模块拆分命令</h3>
-        <p>AGENTS.md 的「必跑命令」支持可选模块列。阶段 3/5/7/8 按 summary 的 <code>touched_modules</code> 取并集，逐个模块跑对应命令。</p>
+        <h3>多模块：编译一条、测试按模块</h3>
+        <p>AGENTS.md 的「必跑命令」支持可选模块列。阶段 3/5/7/8 按 summary 的 <code>touched_modules</code> 取并集；编译只跑 <code>*</code> 行，测试逐个模块执行（<code>*</code> 测试行会退化为全量，更慢）。测试行要覆盖所有可能被命中的模块。</p>
         <pre><code>| 用途 | 模块 | 命令 |
 | --- | --- | --- |
-| 编译 | * | mvn -q -DskipTests package |
-| 编译 | order | mvn -q -pl order -am -DskipTests compile |
-| 测试 | order | mvn -q -pl order -am test |</code></pre>
+| 编译 | * | mvn -q compile |
+| 测试 | order | mvn -q -pl order test |
+| 测试 | user | mvn -q -pl user test |</code></pre>
         <div class="callout">
           <code>*</code> 是默认行；缺模块行且没有 <code>*</code> → FAIL；只有单条命令、没有模块列的旧表只 WARN。单模块项目保持一行一条即可。
         </div>
