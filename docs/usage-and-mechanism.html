@@ -884,10 +884,10 @@
         <div class="grid-4">
           <div class="card"><div class="title"><span class="dot"></span>1 需求</div><div class="desc">一句话 → 验收 / 影响 / 任务；L0/L1 先写明档位。</div></div>
           <div class="card"><div class="title"><span class="dot"></span>2 方案</div><div class="desc">技术方案、风险、回滚；阶段 1–2 可合并执行。</div></div>
-          <div class="card"><div class="title"><span class="dot"></span>3 编码</div><div class="desc">按模块命令编译；<code>touched_modules</code> 决定跑哪些行。</div></div>
+          <div class="card"><div class="title"><span class="dot"></span>3 编码</div><div class="desc">编译走 <code>*</code> 行；<code>touched_modules</code> 决定测试跑哪些模块行。</div></div>
           <div class="card"><div class="title"><span class="dot"></span>4 静态</div><div class="desc"><code>pre-commit</code>：红线 + SQL + summary 字段。</div></div>
           <div class="card"><div class="title"><span class="dot"></span>5 测试</div><div class="desc">测试命令真跑；退出码非 0 即 BLOCKED。</div></div>
-          <div class="card"><div class="title"><span class="dot"></span>6 评审</div><div class="desc">7 列表；P0 阶段 6 只能 <code>未修</code> / <code>已修</code>；P1 有处置；子代理独立上下文。</div></div>
+          <div class="card"><div class="title"><span class="dot"></span>6 评审</div><div class="desc">7 列表；P0 阶段 6 只能 <code>未修</code> / <code>已修</code>；P1 / P2 收尾前必须有处置；子代理独立上下文。</div></div>
           <div class="card"><div class="title"><span class="dot"></span>7 合并</div><div class="desc"><b>P0 必须已修</b>；编译 / 测试 / 门禁 / 绕过检测；L2/L3 必过。</div></div>
           <div class="card"><div class="title"><span class="dot"></span>8 部署</div><div class="desc">条件阶段；DDL 要求迁移与回滚成对。</div></div>
           <div class="card"><div class="title"><span class="dot"></span>9 验证</div><div class="desc">上线后验证；<code>delivery_status</code> 表达终态。</div></div>
@@ -926,9 +926,9 @@
                   <td><span class="badge badge--p0">FAIL</span> 只写结论不算通过；补 EXPLAIN 或结果摘要后 <span class="badge badge--ok">PASS</span></td>
                 </tr>
                 <tr>
-                  <td>改动模块必须编译 / 测试</td>
+                  <td>改动模块必须有测试行（编译走 <code>*</code>）</td>
                   <td><code>stage-gate 3/5</code> + <code>moduleCommands</code></td>
-                  <td><code>touched_modules: order</code>，但命令表没有 <code>order</code> 行，也没有 <code>*</code> 默认行</td>
+                  <td><code>touched_modules: order</code>，但命令表没有 <code>order</code> 测试行，也没有 <code>*</code> 测试行</td>
                   <td><span class="badge badge--p0">FAIL</span> 缺模块行；补 <code>order</code> 行或 <code>*</code> 默认行后 <span class="badge badge--ok">PASS</span></td>
                 </tr>
                 <tr>
