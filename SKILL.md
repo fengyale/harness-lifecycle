@@ -314,7 +314,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\probe-stack.ps1
   **代码落地后逐条升级为 E1/E2**。非新项目模式下出现 E0，`verify-grounding.ps1` 直接判 FAIL
 
 > **多模块项目**：`AGENTS.md` 必跑命令表可选「模块」列——`| 用途 | 模块 | 命令 |`，`*` 是任何模块都适用的默认行；
-> `stage-gate` 阶段 3/5/7/8 按 `summary.md` 的 `touched_modules` 取并集，逐个模块跑对应编译 / 测试。缺模块行且无 `*` 行 → FAIL；无可执行测试命令时必须在 summary.md 写 `test_skip_reason`，阶段 5/7 才降为 WARN，否则仍 FAIL；`harness-start` 从 plan 预填时写 `touched_modules_source: plan`，此时缺模块命令只 WARN，确认模块后改成 `manual`；
+> 填表口径（编译用 `*`、测试按模块、`-o` 先 install）见 `assets/AGENTS.md` 的多模块说明与 `references/落地策略.md` §4.2，本文件不复述；
+> `stage-gate` 阶段 3/5/7/8 按 `summary.md` 的 `touched_modules` 取并集，逐个模块执行测试（编译走 `*` 行）。缺模块测试行且无 `*` 行 → FAIL；无可执行测试命令时必须在 summary.md 写 `test_skip_reason`，阶段 5/7 才降为 WARN，否则仍 FAIL；`harness-start` 从 plan 预填时写 `touched_modules_source: plan`，此时缺模块命令只 WARN，确认模块后改成 `manual`；
 > 模块级测试命令失败时，若 `test_skip_reason` **点名该模块**（如「other 模块基础设施挂了，与本特性无关」），阶段 5 也降为 WARN——只豁免「touched 模块自己声明的 test 命令」的失败，整树命令失败不可豁免；无原因仍 FAIL；
 > 只有单条命令、没有模块列的旧表只 WARN。
 
