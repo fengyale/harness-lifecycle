@@ -706,6 +706,10 @@ function Invoke-StartSelfTest {
         $t = $t -replace '(?m)(?<![A-Za-z0-9_\-])loaded_skills:[^\r\n]*', 'loaded_skills: request-analysis'
         $t = $t -replace '(?m)^\| F1 \|.*$', '| F1 | demo feature | returns 200 | no retries |'
         $t = $t -replace '(?m)^- \u6A21\u5757\uFF1A.*$', '- module: demo'
+        # The assumption section is checked at initial now; fill both bullets so
+        # the "filled record" case still represents a real analysis.
+        $t = $t -replace '(?m)^- \u9700\u6C42\u5047\u8BBE\uFF1A.*$', '- assumption: none'
+        $t = $t -replace '(?m)^- \u5F85\u786E\u8BA4\uFF1A.*$', '- open question: none'
         $t = $t -replace '(?m)^\| 1 \|.*$', '| 1 | code | - | 1h |'
         [System.IO.File]::WriteAllText($Path, $t, $Utf8NoBom)
     }

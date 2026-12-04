@@ -51,6 +51,10 @@ $rulesPath = Join-Path $PSScriptRoot 'stage-gate-rules.json'
 if (-not (Test-Path -LiteralPath $rulesPath)) { throw "Rule file not found: $rulesPath" }
 $RULES = (Get-Content -LiteralPath $rulesPath -Raw -Encoding UTF8) | ConvertFrom-Json
 
+# Freshness anchor for test-report evidence: a report written before this run
+# says nothing about whether this run executed any test.
+$script:runStartedAt = Get-Date
+
 # Delegate to the PowerShell that exists on this machine: Windows ships
 # powershell.exe, a POSIX/pwsh-only box has pwsh. Hardcoding one name made the
 # gate crash instead of reporting a failed criterion.
@@ -149,15 +153,15 @@ $stageDefs = @(
         @{ Id='change-size';    Kind='HUMAN'; Text='change size <= 40% of touched files' }
     )
     New-Stage '4' 'static check' @(
-        @{ Id='red-lines';   Kind='AUTO'; Text='staged increment is scanned when present; otherwise the last pre-commit scan record (missing record -> WARN)' },
+        @{ Id='red-lines';   Kind='AUTO'; Text='staged increment is scanned when present; unstaged changes are warned about, never silently passed; otherwise the last pre-commit scan record (missing record -> WARN)' },
         @{ Id='gate-proven'; Kind='AUTO'; Text='pre-commit and pre-merge-commit are harness hooks calling red-line-scan' }
     )
     New-Stage '5' 'test (unit + integration)' @(
         @{ Id='compiles';              Kind='AUTO';  Text='compile / type-check command from AGENTS.md exits 0 (placeholder row -> SKIP, missing row -> BLOCKED)' },
         @{ Id='verification-recorded'; Kind='AUTO';  Text='summary.md records how the change was verified' },
-        @{ Id='tests-green';           Kind='AUTO';  Text='test command from AGENTS.md exits 0; missing/placeholder row needs test_skip_reason (WARN), otherwise BLOCKED' },
+        @{ Id='tests-green';           Kind='AUTO';  Text='test command from AGENTS.md exits 0; zero-test output or no fresh test report is a WARN; missing/placeholder row needs test_skip_reason (WARN), otherwise BLOCKED' },
         @{ Id='coverage';              Kind='HUMAN'; Text='key logic coverage meets the project bar' },
-        @{ Id='integration';           Kind='HUMAN'; Text='integration path verified, or the skip reason is recorded' }
+        @{ Id='integration-evidence';  Kind='AUTO';  Text='summary.md records integration evidence or a not-applicable reason (missing field -> WARN, placeholder -> FAIL)' }
     )
     New-Stage '6' 'code review' @(
         @{ Id='review-recorded'; Kind='AUTO';  Text='summary.md has a review conclusion (record shape only; whether a reviewer was delegated is guidance, not machine-checkable)' },
@@ -170,7 +174,7 @@ $stageDefs = @(
         @{ Id='review-p0-closed'; Kind='AUTO'; Text='no P0 is still open at merge (fix it, re-run stage 5/6, then merge)' },
         @{ Id='compiles';    Kind='AUTO';  Text='compile / type-check command from AGENTS.md exits 0 (placeholder row -> SKIP, missing row -> BLOCKED)' },
         @{ Id='tests-green'; Kind='AUTO';  Text='test command from AGENTS.md exits 0; missing/placeholder row needs test_skip_reason (WARN), otherwise BLOCKED' },
-        @{ Id='red-lines';   Kind='AUTO'; Text='staged increment is scanned when present; otherwise the last pre-commit scan record (missing record -> WARN)' },
+        @{ Id='red-lines';   Kind='AUTO'; Text='staged increment is scanned when present; unstaged changes are warned about, never silently passed; otherwise the last pre-commit scan record (missing record -> WARN)' },
         @{ Id='gate-proven'; Kind='AUTO'; Text='pre-commit and pre-merge-commit are harness hooks calling red-line-scan' }
     )
     New-Stage '8' 'deploy (conditional)' @(
@@ -179,7 +183,7 @@ $stageDefs = @(
     )
     New-Stage '9' 'verify (conditional)' @(
         @{ Id='rollback-ready'; Kind='AUTO';  Text='rollback plan recorded in summary.md' },
-        @{ Id='smoke-done';     Kind='HUMAN'; Text='key interfaces return code=0, no new ERROR in logs' }
+        @{ Id='smoke-evidence'; Kind='AUTO';  Text='summary.md records smoke evidence or a not-applicable reason (missing field -> WARN, placeholder -> FAIL)' }
     )
     New-Stage '10' 'distill' @(
         @{ Id='distill-recorded'; Kind='AUTO';  Text='summary.md has a distill / lesson section' },
@@ -187,6 +191,7 @@ $stageDefs = @(
         @{ Id='open-p0-findings'; Kind='AUTO';  Text='no review finding is still open at P0 (reviews.md is refreshed by the lesson step above)' },
         @{ Id='corrections-attributed'; Kind='AUTO'; Text='corrections carry a lesson_id so they can be promoted' },
         @{ Id='summary-fields-final'; Kind='AUTO'; Text='summary.md fields are complete and valid' },
+        @{ Id='skill-log'; Kind='AUTO'; Text='loaded_skills has a record-skill log; a missing whole log is a WARN (guidance, not a block)' },
         @{ Id='checks-really-fail'; Kind='HUMAN'; Text='opened every promoted lesson check and confirmed it fails when that lesson is reintroduced' },
         @{ Id='metrics-normal';   Kind='HUMAN'; Text='no new error type left unrecorded' }
     )
@@ -222,6 +227,16 @@ function Test-SummaryTextPlaceholder {
     return ($Text -match '<|(?i)\b(TODO|TBD)\b')
 }
 
+# Evidence values may contain "<" as a comparison ("p99 < 200ms"), so only a
+# leading slot is a placeholder here. This matches check-summary's
+# Test-Placeholder rather than the broader summary-text rule above.
+function Test-EvidencePlaceholder {
+    param([string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $true }
+    if ($Text.Trim() -match '^\s*<') { return $true }
+    return ($Text -match '(?i)\b(TODO|TBD)\b')
+}
+
 # "A reason was written" must be a sentence, not the template's "no reason"
 # token. The summary template tells projects to write "-" when a test command
 # exists, so accepting "-" here meant a summary copied straight from the
@@ -238,6 +253,27 @@ function Test-SkipReasonUsable {
     $cnNa = -join @([char]0x4E0D, [char]0x9002, [char]0x7528)
     if ($t -eq $cnNone -or $t -eq $cnNa) { return $false }
     return $true
+}
+
+# Evidence fields (integration at stage 5, smoke at stage 9) are record-shape
+# checks: the gate cannot verify a manual run, but it can refuse a template slot.
+# A missing field only WARNs, so records written before the field existed do not
+# turn red on upgrade.
+function Get-EvidenceFieldResult {
+    param([string]$FeatureName, [string]$Name)
+    $summary = Get-SummaryText -FeatureName $FeatureName
+    if (-not $summary) { return @{ Ok=$false; Detail='no summary.md' } }
+    if (Test-InvestigationSummary -Text $summary) { return @{ Ok=$true; Detail='investigation record: evidence not required' } }
+    $v = Get-SummaryFieldValue -FeatureName $FeatureName -Name $Name
+    if ($null -eq $v) { return @{ Ok=$true; Warn=$true; Detail=($Name + ': not recorded (older record); add the field with the evidence or a not-applicable reason') } }
+    if (Test-EvidencePlaceholder $v) { return @{ Ok=$false; Detail=($Name + ': placeholder; record the evidence path/result, or write not-applicable plus the reason') } }
+    $t = ($v.Trim().Trim('`').Trim()).ToLowerInvariant()
+    $cnNone = [string][char]0x65E0
+    $cnNa = -join @([char]0x4E0D, [char]0x9002, [char]0x7528)
+    if (($t -match '^-+$') -or $t -eq 'n/a' -or $t -eq 'na' -or $t -eq 'none' -or $t -eq $cnNone -or $t -eq $cnNa) {
+        return @{ Ok=$false; Detail=($Name + ': a bare marker is not evidence; write what ran and what it returned, or a not-applicable reason') }
+    }
+    return @{ Ok=$true; Detail=($Name + ': ' + $v) }
 }
 
 # Split one markdown table line into raw cells. An escaped pipe (\|) belongs to
@@ -515,10 +551,12 @@ function Get-GitUtf8Output {
 
 # Stage 4/7 must judge THIS increment. A gate.jsonl scan belongs to a commit, so
 # an uncommitted violation could still be called OPEN. When there are staged
-# changes the scanner runs on the staged -U0 diff; when only the worktree is
-# dirty the check warns and asks for `git add`. With a clean tree the historical
-# record is the only evidence, and a missing record is a WARN (not FAIL): a new
-# task legitimately has nothing to scan yet.
+# changes the scanner runs on the staged -U0 diff. A mixed tree (staged plus
+# unstaged changes) must not report PASS on the staged half alone: the unstaged
+# half is named as a WARN with the `git add` next step. When only the worktree is
+# dirty the check warns and asks for `git add` as well. With a clean tree the
+# historical record is the only evidence, and a missing record is a WARN (not
+# FAIL): a new task legitimately has nothing to scan yet.
 function Invoke-IncrementalRedLineScan {
     param([string]$ProjectRoot)
     $scanner = Join-Path $ProjectRoot 'scripts\red-line-scan.ps1'
@@ -544,7 +582,15 @@ function Invoke-IncrementalRedLineScan {
         $psHost = if (Get-Command powershell -ErrorAction SilentlyContinue) { 'powershell' } else { 'pwsh' }
         $out = @(& $psHost -NoProfile -ExecutionPolicy Bypass -File $scanner -Root $ProjectRoot -DiffFile $tmp 2>&1)
         $code = $LASTEXITCODE
-        if ($code -eq 0) { return @{ Ok=$true; Detail='incremental scan passed (staged diff)' } }
+        if ($code -eq 0) {
+            # The staged half passed. The scanner reads the index blob on purpose,
+            # so an unstaged diff cannot be judged against it; say so instead of
+            # letting "staged clean + worktree dirty" look like a full PASS.
+            if ($unstaged.Count -gt 0) {
+                return @{ Ok=$true; Warn=$true; Detail=('incremental scan passed (staged diff); ' + $unstaged.Count + ' unstaged file(s) are NOT scanned: run git add so stage 4/7 judges the whole change') }
+            }
+            return @{ Ok=$true; Detail='incremental scan passed (staged diff)' }
+        }
         # Keep the scanner's task book: the FAIL line alone hides which mode ran,
         # how many added lines were judged, and the exact command to reproduce.
         # Without this the agent has to run the scanner a second time by hand.
@@ -567,7 +613,7 @@ function Invoke-IncrementalRedLineScan {
 # place would leak into the next criterion that reuses that command.
 function Copy-RunResult {
     param($Result)
-    return @{ Ok = $Result.Ok; Ran = $Result.Ran; Found = $Result.Found; Detail = [string]$Result.Detail }
+    return @{ Ok = $Result.Ok; Ran = $Result.Ran; Found = $Result.Found; Warn = $Result.Warn; Detail = [string]$Result.Detail }
 }
 
 # Adds the configuration / header hints to a detail string. A gate that quietly
@@ -603,7 +649,7 @@ function Add-TableHints {
 # so -All does not run the same command twice, and rows sharing a command are
 # deduplicated with every benefiting module named in the label.
 function Test-RunCommandSet {
-    param([string]$ProjectRoot, [string]$FeatureName, [string[]]$Keywords, [string[]]$SkipMarkers, [string[]]$SkipExact)
+    param([string]$ProjectRoot, [string]$FeatureName, [string[]]$Keywords, [string[]]$SkipMarkers, [string[]]$SkipExact, [switch]$TestLike)
     $table = Get-AgentsCommandTable -ProjectRoot $ProjectRoot -SectionNames $RULES.agentsCommandSection
     $matched = @()
     if ($table) { $matched = @($table.Rows | Where-Object { Test-PurposeMatch -Purpose $_.Purpose -Keywords $Keywords }) }
@@ -614,7 +660,7 @@ function Test-RunCommandSet {
     $touched = @(Get-TouchedModules -FeatureName $FeatureName)
 
     if (-not $table.HasModuleColumn) {
-        $r = Copy-RunResult (Test-RunCommand -RawCell $matched[0].Command -SkipMarkers $SkipMarkers -SkipExact $SkipExact)
+        $r = Copy-RunResult (Test-RunCommand -ProjectRoot $ProjectRoot -RawCell $matched[0].Command -SkipMarkers $SkipMarkers -SkipExact $SkipExact -TestLike:$TestLike)
         if ($touched.Count -gt 0) {
             $warn = [string]::Format([string](Get-McMessage 'singleCommandWarn' 'single command; add a module column to cover: {0}'), ($touched -join ', '))
             $r.Detail = ((('' + $r.Detail) + ' ; ' + $warn))
@@ -684,15 +730,17 @@ function Test-RunCommandSet {
     $labels = @()
     $failed = $null
     $hasSkip = $false
+    $warnDetail = ''
     foreach ($g in $groups) {
         $label = if ($g.Modules.Count -gt 0) { (($g.Modules -join '+') + ': ' + $g.Command) } else { [string]$g.Command }
-        $r = Test-RunCommand -RawCell $g.Command -SkipMarkers $SkipMarkers -SkipExact $SkipExact
+        $r = Test-RunCommand -ProjectRoot $ProjectRoot -RawCell $g.Command -SkipMarkers $SkipMarkers -SkipExact $SkipExact -TestLike:$TestLike
         if ($r.Ran -eq $false -and $r.Found -eq $true) {
             $hasSkip = $true
             $labels += ('SKIP ' + $label)
             continue
         }
         if (-not $r.Ok) { $failed = ($label + ' -> ' + $r.Detail); break }
+        if ($r.Warn -and -not $warnDetail) { $warnDetail = [string]$r.Detail }
         $labels += $label
     }
     if ($failed) {
@@ -701,14 +749,87 @@ function Test-RunCommandSet {
     if ($hasSkip) {
         return (Add-TableHints -Result @{ Ok=$false; Ran=$false; Found=$true; Detail=('placeholder or not-applicable marker: ' + ($labels -join ', ')) } -Table $table)
     }
+    if ($warnDetail) {
+        return (Add-TableHints -Result @{ Ok=$true; Ran=$true; Found=$true; Warn=$true; Detail=('modules ok: ' + ($labels -join ', ') + ' ; ' + $warnDetail) } -Table $table)
+    }
     return (Add-TableHints -Result @{ Ok=$true; Ran=$true; Found=$true; Detail=('modules ok: ' + ($labels -join ', ')) } -Table $table)
+}
+
+# A test command that exits 0 can still have run zero tests. Two signals count:
+# an explicit zero-test line in the output, and - for JVM runners that print
+# nothing under -q - the absence of a report file written by this run. Both are
+# WARN, never FAIL: a project may legitimately have no tests, and a custom
+# report directory must not turn into a hard stop.
+function Get-NoTestsMarker {
+    param([string]$Text)
+    if (-not $Text) { return '' }
+    foreach ($pat in @($RULES.noTestsPatterns)) {
+        if (-not $pat) { continue }
+        $m = [regex]::Match($Text, [string]$pat)
+        if ($m.Success) { return $m.Value.Trim() }
+    }
+    return ''
+}
+
+function Test-FreshTestReport {
+    param([string]$ProjectRoot, [datetime]$Since)
+    $ev = $RULES.testEvidence
+    if (-not $ev) { return $true }
+    $glob = if ($ev.reportGlob) { [string]$ev.reportGlob } else { 'TEST-*.xml' }
+    $rels = @($ev.reportDirs | Where-Object { $_ })
+    if ($rels.Count -eq 0) { return $true }
+    # Root plus two directory levels covers flat Maven/Gradle modules and the
+    # common services/<name> layout. Heavy trees are pruned so a node_modules
+    # checkout cannot make this scan expensive.
+    $heavy = @('.git', 'node_modules', '.idea', '.vscode')
+    $bases = New-Object System.Collections.Generic.List[string]
+    $bases.Add($ProjectRoot)
+    $level1 = @(Get-ChildItem -LiteralPath $ProjectRoot -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $heavy -notcontains $_.Name })
+    foreach ($d in $level1) { $bases.Add($d.FullName) }
+    foreach ($d in $level1) {
+        foreach ($c in @(Get-ChildItem -LiteralPath $d.FullName -Directory -ErrorAction SilentlyContinue |
+                         Where-Object { $heavy -notcontains $_.Name })) {
+            $bases.Add($c.FullName)
+        }
+    }
+    $since = $Since.AddSeconds(-3)
+    foreach ($b in $bases) {
+        foreach ($rel in $rels) {
+            $dir = Join-Path $b ([string]$rel)
+            if (-not (Test-Path -LiteralPath $dir)) { continue }
+            $hit = @(Get-ChildItem -LiteralPath $dir -Filter $glob -File -ErrorAction SilentlyContinue |
+                     Where-Object { $_.LastWriteTime -ge $since } | Select-Object -First 1)
+            if ($hit.Count -gt 0) { return $true }
+        }
+    }
+    return $false
+}
+
+function Get-NoTestEvidence {
+    param([string]$ProjectRoot, [string]$Command, [string]$Output)
+    $ev = $RULES.testEvidence
+    $isJvmTest = $false
+    if ($ev -and ($Command -match [string]$ev.jvmCommandPattern) -and ($Command -match [string]$ev.jvmTestVerbPattern)) { $isJvmTest = $true }
+    $fresh = $false
+    if ($isJvmTest) { $fresh = Test-FreshTestReport -ProjectRoot $ProjectRoot -Since $script:runStartedAt }
+    $hit = Get-NoTestsMarker -Text $Output
+    if ($hit) {
+        # Surefire prints "Tests run: 0" for an empty test class and "No tests
+        # to run" for an empty module; a report written by this same run proves
+        # other tests did execute, so that output must not turn green into WARN.
+        if ($isJvmTest -and $fresh) { return '' }
+        return ('no test ran (' + $hit + ')')
+    }
+    if ($isJvmTest -and -not $fresh) { return 'no fresh test report was found under target/surefire-reports, target/failsafe-reports or build/test-results' }
+    return ''
 }
 
 function Test-RunCommand {
     # [object], not [string]: PowerShell coerces "no output" ($null) to '' when
     # binding to [string], which made a MISSING table row look like an EMPTY
     # cell and turned the promised FAIL into a SKIP.
-    param([object]$RawCell, [string[]]$SkipMarkers, [string[]]$SkipExact)
+    param([string]$ProjectRoot, [object]$RawCell, [string[]]$SkipMarkers, [string[]]$SkipExact, [switch]$TestLike)
     # Tri-state, not boolean:
     #   Found=$false              -> the table has no such row: FAIL (declare it)
     #   Found=$true, Ran=$false   -> placeholder / not-applicable marker: SKIP
@@ -725,7 +846,10 @@ function Test-RunCommand {
         return @{ Ok = $false; Ran = $false; Found = $true; Detail = "row is a placeholder or not-applicable marker: $RawCell" }
     }
     # Same command, same answer: -All would otherwise compile and test four times.
-    if ($script:cmdCache.ContainsKey($cmd)) { return $script:cmdCache[$cmd] }
+    # A test row is cached separately because its zero-test verdict is not the
+    # compile verdict for the same command text.
+    $cacheKey = if ($TestLike) { 'test|' + $cmd } else { $cmd }
+    if ($script:cmdCache.ContainsKey($cacheKey)) { return $script:cmdCache[$cacheKey] }
     # The command belongs to the project, so it must run in the project root;
     # without this, -Root <path> ran the build in the caller's directory.
     Push-Location -LiteralPath $rootPath
@@ -737,6 +861,13 @@ function Test-RunCommand {
     }
     if ($code -eq 0) {
         $res = @{ Ok = $true; Ran = $true; Found = $true; Detail = "$cmd -> exit 0" }
+        if ($TestLike) {
+            $gap = Get-NoTestEvidence -ProjectRoot $ProjectRoot -Command $cmd -Output $out
+            if ($gap) {
+                $res.Warn = $true
+                $res.Detail = "$cmd -> exit 0, but $gap; add tests, or record test_skip_reason if this project is meant to have none"
+            }
+        }
     } else {
         $script:lastFailedCmd = $cmd
         # A module-scoped command that fails because of an unrelated module's
@@ -746,7 +877,7 @@ function Test-RunCommand {
         $tail = ($out -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 2) -join ' / '
         $res = @{ Ok = $false; Ran = $true; Found = $true; Detail = "$cmd -> exit $code ; $tail" }
     }
-    $script:cmdCache[$cmd] = $res
+    $script:cmdCache[$cacheKey] = $res
     return $res
 }
 
@@ -1108,7 +1239,7 @@ function Test-Criterion {
             return $r
         }
         'tests-green' {
-            $r = Test-RunCommandSet -ProjectRoot $ProjectRoot -FeatureName $FeatureName -Keywords $RULES.agentsCommandPurpose.test -SkipMarkers $RULES.commandSkipMarkers -SkipExact $RULES.commandSkipExact
+            $r = Test-RunCommandSet -ProjectRoot $ProjectRoot -FeatureName $FeatureName -Keywords $RULES.agentsCommandPurpose.test -SkipMarkers $RULES.commandSkipMarkers -SkipExact $RULES.commandSkipExact -TestLike
             $r = Add-PlanModuleGapWarn -Result $r -FeatureName $FeatureName
             if ($r.Ok) { return $r }
             # A missing or placeholder test row may be skipped only when the
@@ -1133,6 +1264,33 @@ function Test-Criterion {
                 }
             }
             return $r
+        }
+        'integration-evidence' {
+            return (Get-EvidenceFieldResult -FeatureName $FeatureName -Name 'integration')
+        }
+        'smoke-evidence' {
+            return (Get-EvidenceFieldResult -FeatureName $FeatureName -Name 'smoke')
+        }
+        'skill-log' {
+            # The harness cannot see a Skill invocation; the most it can do is
+            # notice that no call log exists at all. WARN only: an upgraded
+            # project that never adopted record-skill must not be blocked.
+            $skillText = Get-SummaryText -FeatureName $FeatureName
+            if (-not $skillText) { return @{ Ok=$false; Detail='no summary.md' } }
+            if (Test-InvestigationSummary -Text $skillText) { return @{ Ok=$true; Detail='investigation record: skill log not required' } }
+            $loaded = Get-SummaryFieldValue -FeatureName $FeatureName -Name 'loaded_skills'
+            if (-not $loaded -or $loaded -match '(?i)^(none|-)$') { return @{ Ok=$true; Detail='no loaded_skills to verify' } }
+            $cfgPath = Join-Path $ProjectRoot 'scripts\harness-required.json'
+            if (-not (Test-Path -LiteralPath $cfgPath)) { return @{ Ok=$true; Detail='skillEvidence config missing; log check skipped' } }
+            $rel = ''
+            try {
+                $cfg = (Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8) | ConvertFrom-Json
+                if ($cfg.PSObject.Properties['skillEvidence'] -and $cfg.skillEvidence.log) { $rel = [string]$cfg.skillEvidence.log }
+            } catch { }
+            if (-not $rel) { return @{ Ok=$true; Detail='skillEvidence.log not configured' } }
+            $full = Join-Path $ProjectRoot ($rel -replace '/', '\')
+            if (Test-Path -LiteralPath $full) { return @{ Ok=$true; Detail='record-skill log present' } }
+            return @{ Ok=$true; Warn=$true; Detail=('no record-skill log at ' + $rel + '; call scripts\record-skill.ps1 -Skill <name> when a skill is used (guidance, not a block)') }
         }
         'red-lines' {
             # An uncommitted change is judged here, not from an older commit's

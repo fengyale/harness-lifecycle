@@ -38,6 +38,26 @@
 
   "commandSkipExact": ["none", "N/A", "无", "—", "-"],
 
+  "_noTestsPatterns说明": "测试命令 exit 0 但输出命中这些正则时，视为「0 用例执行」：阶段 5/7 输出 WARN 而不是 PASS。正则写在 JSON 里，避免 PS 5.1 的 .ps1 编码限制；每条都带边界，防止把 10 tests completed 当成 0 tests。",
+  "noTestsPatterns": [
+    "(?i)\\bTests run:\\s*0\\b",
+    "(?i)\\bNo tests to run\\b",
+    "(?i)\\bno tests ran\\b",
+    "(?i)\\bNo test files(?: were)? found\\b",
+    "(?i)\\bNo tests found\\b",
+    "(?i)\\bNo test is available\\b",
+    "(?i)(?:^|\\s)0 tests completed\\b",
+    "(?i)\\bTests:\\s+0 total\\b"
+  ],
+
+  "_testEvidence说明": "Maven/Gradle 的测试命令在 -q 下不打印用例数。输出没有零用例标记时，若命令属于 JVM 测试，则检查本次运行是否写出测试报告；没有报告按 no-tests 处理（只 WARN，不改 exit code）。报告目录只覆盖常见扁平布局，自定义目录未命中时也只会多一条 WARN。",
+  "testEvidence": {
+    "jvmCommandPattern": "(?i)(^|[\\\\/\\s])(mvn|mvnw|gradlew|gradle)(\\.cmd|\\.bat)?(\\s|$)",
+    "jvmTestVerbPattern": "(?i)(^|\\s)(test|verify|integration-test)(\\s|$)",
+    "reportDirs": ["target\\surefire-reports", "target\\failsafe-reports", "build\\test-results\\test"],
+    "reportGlob": "TEST-*.xml"
+  },
+
   "_moduleCommands说明": "必跑命令表支持可选「模块」列。脚本按表头识别用途列、命令列与模块列（整格相等优先，唯一子串次之）；没有表头时回退到「第二列是命令」。allModules 表示该行覆盖所有模块，noneMarkers 表示被触及模块为空。messages 是输出文案，中文只能放在本 JSON 里。",
 
   "moduleCommands": {

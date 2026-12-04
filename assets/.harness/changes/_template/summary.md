@@ -8,12 +8,12 @@
 
 ## 分两段写（不许一次成稿）
 
-1. **阶段 1：先落盘** —— 填完「第一阶段」后跑
+1. **阶段 1：先落盘** —— 填完「第一阶段」与「假设与待确认」后跑
    `scripts/check-summary.ps1 -Feature <特性名> -Stage initial`；通过后**单独提交一次**
    （该提交只包含 `.harness/` 下的文件），再开始改代码。
    `harness-start` 已替你建好文件并跑过阶段 1：首跑通常因占位符未填而 `Gate result: BLOCKED`，
-   补完字段与三节内容后重跑，看到 `Gate result: OPEN` 再动代码。
-2. **阶段 5–10：收尾** —— 补「验证方式 / 评审结论 / 部署记录 / 待沉淀」，再填「第二阶段」字段。
+   补完字段与内容节后重跑，看到 `Gate result: OPEN` 再动代码。
+2. **阶段 5–10：收尾** —— 补「验证方式 / 评审结论 / 部署记录 / 待沉淀」，最后填文末的「第二阶段：收尾」字段。
 
 > pre-commit 会拒绝「**新增** summary + `.harness/` 之外的改动」同一个提交（合并 / 压缩合并除外）。
 > 它只能看提交、看不到编辑顺序：**先提交代码、再单独提交 summary 不会被本地 hook 拦住**，
@@ -22,37 +22,21 @@
 ## 第一阶段：先落盘（动代码前必填）
 
 - 日期：`YYYY-MM-DD`（`metrics.ps1` 按这个日期分窗口；不写就退回文件修改时间并标 undated）
-- 加载技能：`loaded_skills: <request-analysis, coding-skill>`（记录**全流程**加载过的技能；收尾前再核一次，中后段的 `sql-review` / `expert-reviewer` / 评审子智能体也要补上。列出的技能必须真实存在于 `.harness/skills/`，否则 `check-summary` 会 WARN；项目已安装的 core 技能 `request-analysis` / `coding-skill` / `expert-reviewer` 在阶段 10 应出现在列表，确实跳过就写 `load_skip_reason`。每次真正调用技能时用 `scripts\record-skill.ps1 -Skill <名>` 记一条，阶段 10 会对「声明但没有调用记录」的技能报 WARN）
+- 加载技能：`loaded_skills: <request-analysis, coding-skill>`（记录**全流程**加载过的技能；收尾前再核一次，中后段的 `sql-review` / `expert-reviewer` / 评审子智能体也要补上。列出的技能必须真实存在于 `.harness/skills/`，否则 `check-summary` 会 WARN；项目已安装的 core 技能 `request-analysis` / `coding-skill` / `expert-reviewer` 在阶段 10 应出现在列表，确实跳过就写 `load_skip_reason`。每次真正调用技能时用 `scripts\record-skill.ps1 -Skill <名>` 记一条，阶段 10 会对「声明但没有调用记录」的技能报 WARN，整份日志缺失时也会提示一次）
 - 未加载技能原因：`load_skip_reason: <一句话；loaded_skills 为 none 时必填>`
 - 触及模块：`touched_modules: <module1, module2>`
 - 触及模块来源：`touched_modules_source: manual`（harness-start 从 plan 建议预填时写 plan；手填或 -Modules 写 manual。plan 来源只把「模块命令缺失」降为 WARN，真实编译失败仍 FAIL）
 - 流程档位：`flow: <L2|L3>`（L2 标准 / L3 完整，判据见 `.harness/rules/开发流程规范.md` 第 1.1 节；L1 不建本文件，只写 `_small.md`）
 
-> 这一段和下面三节一起过 `-Stage initial`：**功能点与验收标准 / 影响面（或技术变更清单）/ 任务拆分**必须是真的内容，留模板占位符（`<…>`）会直接失败。只填字段不填这三节，等于没做需求分析。
+> 这一段、下面的「假设与待确认」和三节内容一起过 `-Stage initial`：**功能点与验收标准 / 影响面（或技术变更清单）/ 任务拆分**必须是真的内容，留模板占位符（`<…>`）会直接失败。只填字段不填这三节，等于没做需求分析。
 
-## 第二阶段：收尾（阶段 5–10 再填）
+## 假设与待确认（阶段 1 填）
 
-- 教训编号：`lesson_id: <kebab-case 如 xml-dollar-brace> -- <一句话摘要>`（`corrections ≥ 1` 时必填具体 id；没有教训写 `-`）
-- SQL 评审：`sql_review: TODO(涉及 SQL 时必填：表名 / 语法 / 结构 / 绑定 / 结果 / 计划 / 结论；结论为「通过 / 已改写」时必须引用 .harness/changes/ 下本特性 sql-review/ 目录里真实存在的证据文件（EXPLAIN 或结果摘要）；无 SQL 写"无 SQL 变更")`
-- 纠正次数：`corrections: <N>`（收尾时按实际填；不是先写 0 再改，写之前在对话里数一遍）
-- 实现层纠正：`impl_corrections: <N>`（属于实现细节的纠正数；没有就填 0，不能大于 `corrections`）
-- 交付状态：`delivery_status: <已交付未提交|已提交未部署|已部署|不适用>`（终态用它表达「没部署 / 不适用」，不要留空；写 `已部署` 时部署记录必须有至少一行真实内容。`不适用` 只给不会上线的改动（纯文档 / investigation / 被否决方案）；L2/L3 代码改动合并后至少写 `已提交未部署`，部署发生在收尾后的，上线后回写）
-- 收尾验证：`stage-gate.ps1 -All -Feature <特性名>`（不是单阶段；单跑某个 `-Stage` 只证明那一阶段）
-- 测试跳过原因：`test_skip_reason: <没有可执行测试命令时必填一句话；有测试命令写 ->`（阶段 5/7 无测试命令或 `touched_modules: none` 时，没有这句话会 FAIL；写 `-` / `n/a` / `无` 不算原因，仍 FAIL）
-- 跨仓记录：`linked_records: <repo:path 或 URL，多个用逗号分隔；无跨仓记录写 ->`（每个仓库各留一份 summary，这里指向另一个仓库的记录；门禁不校验对方仓库是否存在）
+> 把「没问清楚就动手」的点写成显式假设：时间粒度、范围、边界、口径。全部澄清就写「无」。
+> 这一节和上面三节一样在 `-Stage initial` 校验：占位符会失败；旧记录整节缺失只 WARN。
 
-> 两个阶段的字段由 `scripts/check-summary.ps1` 分档校验：**阶段 1 与 pre-commit 查档位 / 加载技能 / 触及模块 + 上面三节内容**；
-> **`corrections` / `impl_corrections` / `lesson_id` / `sql_review` / `delivery_status` / `linked_records` 由阶段 10 查**——它们只有做完才知道，提前写只能写假数。
-> **缺字段、留占位符、内容节只有表头 = 任务未完成。**
-> **历史记录豁免**：只有记录日期早于 `scripts/harness-required.json` 的 `summaryLegacy.before`、且本文写了 `legacy: yes` 时才跳过收尾字段校验；新任务即使写了也不生效。正确做法是补齐字段，不是打标记。
->
-> `lesson_id` 是"第 2 次才落盘"的机器判据：**每条纠正写一行**（多条就写多行），
-> 同一条教训必须复用同一个 id，并在 `--` 后写一句话摘要；**写之前先看
-> `.harness/lessons.md`**（`metrics.ps1` 自动刷新、团队共享），同一个坑复用原 id，不要起新名。
-> `metrics.ps1` 统计到同一个 id 出现在 ≥2 个任务里时，会提示沉淀——**按教训类型选去向**：
-> 边界→红线 / 规则、场景做法→技能、项目事实→wiki、模块专属坑→模块卡；
-> 只有同时满足三条准入（可判定 / 高代价 / 低误报）才升级为门禁，登记格式见 `.harness/lessons-promoted.txt`。
-> 表里的"任务数"是出现在几个 summary / `_small.md` 行里，不是纠正次数。
+- 需求假设：`<粒度 / 范围 / 边界 / 时间口径等；没有就写 无>`
+- 待确认：`<TODO(待确认) 逐条列出；全部澄清后写 无>`
 
 ## 功能点与验收标准
 
@@ -120,7 +104,11 @@
 
 - 怎么验的：`<命令 / 手工路径 / 证据位置>`
 - 测试结果：`<命令 -> exit 0 / 0 tests allowed / 跳过原因>`
-- 集成路径：`<已验 / 跳过原因>`
+- 集成验证：`integration: <已验的路径与结果；没有集成路径时写 不适用: 原因>`
+- 冒烟验证：`smoke: <命令 / 接口 -> 结果；未部署时写 不适用: 原因>`
+
+> `integration` 在阶段 5 校验、`smoke` 在阶段 9 校验：非占位即可通过（「不适用: 原因」也算），
+> 占位符会 FAIL；旧记录整行缺失只 WARN。
 
 ## 评审结论（阶段 6 填）
 
@@ -160,6 +148,33 @@
 | 时间 | 环境 | 版本 | 验证人 | 结果 | 异常与处理 |
 | --- | --- | --- | --- | --- | --- |
 | | | | | | |
+
+## 第二阶段：收尾（阶段 5–10 再填）
+
+> 收尾字段放在文末：阶段 1 和 pre-commit 都不查它们，先填上面的内容节即可。
+> 它们由阶段 10 校验——提前写只能写假数。
+
+- 教训编号：`lesson_id: <kebab-case 如 xml-dollar-brace> -- <一句话摘要>`（`corrections ≥ 1` 时必填具体 id；没有教训写 `-`）
+- SQL 评审：`sql_review: TODO(涉及 SQL 时必填：表名 / 语法 / 结构 / 绑定 / 结果 / 计划 / 结论；结论为「通过 / 已改写」时必须引用 .harness/changes/ 下本特性 sql-review/ 目录里真实存在的证据文件（EXPLAIN 或结果摘要）；无 SQL 写"无 SQL 变更")`
+- 纠正次数：`corrections: <N>`（收尾时按实际填；不是先写 0 再改，写之前在对话里数一遍）
+- 实现层纠正：`impl_corrections: <N>`（属于实现细节的纠正数；没有就填 0，不能大于 `corrections`）
+- 交付状态：`delivery_status: <已交付未提交|已提交未部署|已部署|不适用>`（终态用它表达「没部署 / 不适用」，不要留空；写 `已部署` 时部署记录必须有至少一行真实内容。`不适用` 只给不会上线的改动（纯文档 / investigation / 被否决方案）；L2/L3 代码改动合并后至少写 `已提交未部署`，部署发生在收尾后的，上线后回写）
+- 收尾验证：`stage-gate.ps1 -All -Feature <特性名>`（不是单阶段；单跑某个 `-Stage` 只证明那一阶段）
+- 测试跳过原因：`test_skip_reason: <没有可执行测试命令时必填一句话；有测试命令写 ->`（阶段 5/7 无测试命令或 `touched_modules: none` 时，没有这句话会 FAIL；写 `-` / `n/a` / `无` 不算原因，仍 FAIL）
+- 跨仓记录：`linked_records: <repo:path 或 URL，多个用逗号分隔；无跨仓记录写 ->`（每个仓库各留一份 summary，这里指向另一个仓库的记录；门禁不校验对方仓库是否存在）
+
+> 两个阶段的字段由 `scripts/check-summary.ps1` 分档校验：**阶段 1 与 pre-commit 查档位 / 加载技能 / 触及模块 + 假设 + 上面三节内容**；
+> **`corrections` / `impl_corrections` / `lesson_id` / `sql_review` / `delivery_status` / `linked_records` 由阶段 10 查**——它们只有做完才知道，提前写只能写假数。
+> **缺字段、留占位符、内容节只有表头 = 任务未完成。**
+> **历史记录豁免**：只有记录日期早于 `scripts/harness-required.json` 的 `summaryLegacy.before`、且本文写了 `legacy: yes` 时才跳过收尾字段校验；新任务即使写了也不生效。正确做法是补齐字段，不是打标记。
+>
+> `lesson_id` 是"第 2 次才落盘"的机器判据：**每条纠正写一行**（多条就写多行），
+> 同一条教训必须复用同一个 id，并在 `--` 后写一句话摘要；**写之前先看
+> `.harness/lessons.md`**（`metrics.ps1` 自动刷新、团队共享），同一个坑复用原 id，不要起新名。
+> `metrics.ps1` 统计到同一个 id 出现在 ≥2 个任务里时，会提示沉淀——**按教训类型选去向**：
+> 边界→红线 / 规则、场景做法→技能、项目事实→wiki、模块专属坑→模块卡；
+> 只有同时满足三条准入（可判定 / 高代价 / 低误报）才升级为门禁，登记格式见 `.harness/lessons-promoted.txt`。
+> 表里的"任务数"是出现在几个 summary / `_small.md` 行里，不是纠正次数。
 
 ## 待沉淀（阶段 10 填）
 

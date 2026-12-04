@@ -109,7 +109,7 @@ $script:MergeKeys = @('required', 'requiredAnyOf', 'sqlGate', 'sqlReview', 'summ
 # A renamed template heading must reach an upgraded project, but project aliases
 # must survive; upgrade unions these arrays instead of copying or replacing the
 # whole block. Scalars and adoption flags are deliberately not in this list.
-$script:SummaryContentUnionFields = @('acceptance', 'impact', 'tasks')
+$script:SummaryContentUnionFields = @('acceptance', 'impact', 'tasks', 'assumptions')
 
 # reviewLedger holds two kinds of keys: the Chinese vocabulary (project-owned)
 # and the terminal-state policy (package-owned). An upgraded project already has

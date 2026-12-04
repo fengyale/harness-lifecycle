@@ -644,6 +644,7 @@ Write-Host ''
 Write-Host '=== legacy summaryContent arrays ===' -ForegroundColor Cyan
 $oldDry = Invoke-Harness "$projOld\scripts\update-harness.ps1" @{ PackagePath = $newPkg; Root = $projOld } | Out-String
 Check 'legacy summaryContent: dry-run reports the impact needle' ($oldDry -match 'summaryContent\.impact\s*\+')
+Check 'legacy summaryContent: dry-run reports the assumptions field' ($oldDry -match 'summaryContent\.assumptions\s*\+')
 Invoke-Harness "$projOld\scripts\update-harness.ps1" @{ PackagePath = $newPkg; Root = $projOld; Apply = $true; SkipHooks = $true; SkipVerify = $true } | Out-String
 if ($LASTEXITCODE -ne 0) { Write-Host 'LEGACY APPLY FAILED' -ForegroundColor Red; $fail++ }
 $oldMerged = (Get-Content -LiteralPath "$projOld\scripts\harness-required.json" -Raw -Encoding UTF8) | ConvertFrom-Json
@@ -652,6 +653,7 @@ Check 'legacy summaryContent: package impact needle added' (@($oldMerged.summary
 Check 'legacy summaryContent: project impact alias kept' (@($oldMerged.summaryContent.impact) -contains 'custom-impact-alias')
 Check 'legacy summaryContent: acceptance array kept' (@($oldMerged.summaryContent.acceptance) -contains $pkgCfg.summaryContent.acceptance[0])
 Check 'legacy summaryContent: tasks array kept' (@($oldMerged.summaryContent.tasks) -contains $pkgCfg.summaryContent.tasks[0])
+Check 'legacy summaryContent: assumptions field added' (@($oldMerged.summaryContent.assumptions) -contains $pkgCfg.summaryContent.assumptions[0])
 # The reviewLedger policy lists are package-owned: the old block must not keep
 # its stale terminal states (that is how a P2 finding could end as "not
 # applicable" on an upgraded project while a fresh install rejected it).
@@ -664,6 +666,7 @@ Check 'legacy reviewLedger: P0 review states arrive' (@($oldMerged.reviewLedger.
 Check 'legacy reviewLedger: P0 merge states arrive' (@($oldMerged.reviewLedger.p0MergeStatuses) -contains $pkgCfg.reviewLedger.p0MergeStatuses[0])
 $oldDry2 = Invoke-Harness "$projOld\scripts\update-harness.ps1" @{ PackagePath = $newPkg; Root = $projOld } | Out-String
 Check 'legacy summaryContent: second dry-run is clean' (-not ($oldDry2 -match 'summaryContent\.impact\s*\+'))
+Check 'legacy summaryContent: assumptions dry-run is clean' (-not ($oldDry2 -match 'summaryContent\.assumptions\s*\+'))
 
 Write-Host ''
 Write-Host '=== skill dir version inference (old/new) ===' -ForegroundColor Cyan

@@ -937,6 +937,38 @@ if ($investigationRecord) {
     }
 }
 
+# Assumptions make "I guessed instead of asked" visible. The section is newer
+# than the template: a record created before it existed only WARNs, while a
+# template slot that was never filled fails like any other content section.
+if ($Stage -eq 'initial' -and -not $investigationRecord) {
+    $assumptionNeedles = @(Get-ContentNeedles 'assumptions')
+    if ($assumptionNeedles.Count -gt 0) {
+        $assumptionBody = Get-SectionLines -Needles $assumptionNeedles
+        if ($null -eq $assumptionBody) {
+            Write-Host '[WARN] assumptions section missing (older record; new records must state assumptions or write none)' -ForegroundColor Yellow
+        } else {
+            # Every bullet in this section is an answer ("assumptions", "open
+            # questions"); one filled bullet must not hide another still holding
+            # a template slot.
+            $badLine = $null
+            foreach ($line in $assumptionBody) {
+                $t = $line.Trim()
+                if (-not $t) { continue }
+                if ($t -match '^#{1,6}\s') { continue }
+                if ($t -match '^>') { continue }
+                $clean = ($t -replace '^[-*]\s+', '') -replace '`', ''
+                $clean = $clean -replace '^[^:\uFF1A]{1,24}[:\uFF1A]\s*', ''
+                if (Test-Placeholder $clean) { $badLine = $t; break }
+            }
+            if ($badLine) {
+                Add-Fail 'assumptions' ('placeholder still present: ' + $badLine)
+            } elseif (-not (Test-RealContent -Needles $assumptionNeedles)) {
+                Add-Fail 'assumptions' 'section has no real content (state the assumptions / open questions, or write none)'
+            }
+        }
+    }
+}
+
 $modules = Get-FieldRaw 'touched_modules'
 if (Test-Placeholder $modules) {
     Add-Fail 'touched_modules' 'missing or placeholder (write none when nothing was touched)'

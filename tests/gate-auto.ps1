@@ -83,6 +83,12 @@ $tpl = $tpl -replace '(?m)^- 用户：.*$', '- 用户：none'
 $tpl = $tpl -replace '(?m)^- 数据：.*$', '- 数据：无'
 $tpl = $tpl -replace '(?m)^- 接口：.*$', '- 接口：无'
 $tpl = $tpl -replace '(?m)^\| 1 \|.*$', '| 1 | write the code | - | 1h |'
+# The assumption section and the integration / smoke evidence are gate-checked
+# now; fill them the way a real analysis would.
+$tpl = $tpl -replace '(?m)^- 需求假设：.*$', '- 需求假设：无'
+$tpl = $tpl -replace '(?m)^- 待确认：.*$', '- 待确认：无'
+$tpl = $tpl -replace '(?m)^- 集成验证：.*$', '- 集成验证：`integration: demo path verified -> 200`'
+$tpl = $tpl -replace '(?m)^- 冒烟验证：.*$', '- 冒烟验证：`smoke: 不适用: demo 未部署`'
 # Terminal state and cross-repo pointer are close-out fields; committed but not
 # deployed keeps the deployment table empty (the point of the new field).
 $tpl = $tpl -replace '(?m)(?<![A-Za-z0-9_\-])delivery_status:[^\r\n]*', 'delivery_status: 已提交未部署'
@@ -96,6 +102,22 @@ $cliInitialCode = $LASTEXITCODE
 Expect 'flow "L2 (standard)"' $cliInitialCode 0
 Invoke-Harness "$proj\scripts\check-summary.ps1" @{ Root = $proj; Feature = 'demo'; Stage = 'initial'; Quiet = $true } | Out-Null
 Expect 'in-process check-summary agrees with -File' $LASTEXITCODE $cliInitialCode
+
+# The assumption section is new: a template slot fails, while an older record
+# that has no such section is only warned about (upgrade must not go red).
+Step 'assumption section is checked at initial'
+$assumeBad = $tpl -replace '(?m)^- 需求假设：.*$', '- 需求假设：`<未填>`'
+$assumePath = "$proj\assume-check.md"
+[System.IO.File]::WriteAllText($assumePath, $assumeBad, (New-Object System.Text.UTF8Encoding($true)))
+Invoke-Harness "$proj\scripts\check-summary.ps1" @{ Root = $proj; File = $assumePath; Stage = 'initial'; Quiet = $true } | Out-Null
+Expect 'a placeholder assumption fails initial' $LASTEXITCODE 1
+$assumeMiss = (($tpl -split "`r?`n") | Where-Object { $_ -notmatch '^## 假设与待确认' -and $_ -notmatch '^- 需求假设：' -and $_ -notmatch '^- 待确认：' }) -join "`r`n"
+[System.IO.File]::WriteAllText($assumePath, $assumeMiss, (New-Object System.Text.UTF8Encoding($true)))
+$out = Invoke-Harness "$proj\scripts\check-summary.ps1" @{ Root = $proj; File = $assumePath; Stage = 'initial' } | Out-String
+Expect 'a missing assumption section only warns' $LASTEXITCODE 0
+if ($out -match 'assumptions section missing') { Write-Host 'ok: a legacy record without assumptions is a WARN' }
+else { Write-Host 'BAD: missing assumption section was not reported' -ForegroundColor Red; $fail++ }
+Remove-Item -LiteralPath $assumePath -Force -ErrorAction SilentlyContinue
 
 # full-width parens are built from a code point so this .ps1 can stay readable
 $fw = 'flow: L2' + [char]0xFF08 + 'standard' + [char]0xFF09
@@ -141,6 +163,68 @@ $fixed2 = $fixed.Replace('| 跑全部测试 | `exit 1` |', '| 跑全部测试 | 
 [System.IO.File]::WriteAllText("$proj\AGENTS.md", $fixed2, (New-Object System.Text.UTF8Encoding($true)))
 Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '5'; Feature = 'demo' } | Out-Null
 Expect 'stage 5 with passing tests' $LASTEXITCODE 0
+
+# integration / smoke are evidence fields, not MANUAL rows that always pass.
+# A template slot blocks; a legacy record without the field only warns.
+Step 'integration / smoke evidence are gated'
+$demoSum = "$proj\.harness\changes\demo\summary.md"
+$sumKeep = [System.IO.File]::ReadAllText($demoSum, [System.Text.Encoding]::UTF8)
+$sumBad = $sumKeep -replace '(?m)^- 集成验证：.*$', '- 集成验证：`integration: <未填>`'
+[System.IO.File]::WriteAllText($demoSum, $sumBad, (New-Object System.Text.UTF8Encoding($false)))
+$out = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '5'; Feature = 'demo' } | Out-String
+Expect 'stage 5 with a placeholder integration fails' $LASTEXITCODE 1
+if ($out -match '\[FAIL\].*integration-evidence') { Write-Host 'ok: a placeholder integration fails stage 5' }
+else { Write-Host 'BAD: placeholder integration was not a FAIL' -ForegroundColor Red; $fail++ }
+$sumNoInt = (($sumKeep -split "`r?`n") | Where-Object { $_ -notmatch '^- 集成验证：' }) -join "`r`n"
+[System.IO.File]::WriteAllText($demoSum, $sumNoInt, (New-Object System.Text.UTF8Encoding($false)))
+$out = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '5'; Feature = 'demo' } | Out-String
+Expect 'stage 5 without an integration field warns' $LASTEXITCODE 0
+if (($out -match '\[WARN\].*integration-evidence') -and ($out -notmatch '\[PASS\].*integration-evidence')) {
+    Write-Host 'ok: a missing integration field is a WARN, not a silent pass'
+} else { Write-Host 'BAD: missing integration field was not reported as WARN' -ForegroundColor Red; $fail++ }
+$sumBadSmoke = $sumKeep -replace '(?m)^- 冒烟验证：.*$', '- 冒烟验证：`smoke: <未填>`'
+[System.IO.File]::WriteAllText($demoSum, $sumBadSmoke, (New-Object System.Text.UTF8Encoding($false)))
+$out = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '9'; Feature = 'demo' } | Out-String
+Expect 'stage 9 with a placeholder smoke fails' $LASTEXITCODE 1
+if ($out -match '\[FAIL\].*smoke-evidence') { Write-Host 'ok: a placeholder smoke fails stage 9' }
+else { Write-Host 'BAD: placeholder smoke was not a FAIL' -ForegroundColor Red; $fail++ }
+$sumNoSmoke = (($sumKeep -split "`r?`n") | Where-Object { $_ -notmatch '^- 冒烟验证：' }) -join "`r`n"
+[System.IO.File]::WriteAllText($demoSum, $sumNoSmoke, (New-Object System.Text.UTF8Encoding($false)))
+$out = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '9'; Feature = 'demo' } | Out-String
+Expect 'stage 9 without a smoke field warns' $LASTEXITCODE 0
+if (($out -match '\[WARN\].*smoke-evidence') -and ($out -notmatch '\[PASS\].*smoke-evidence')) {
+    Write-Host 'ok: a missing smoke field is a WARN, not a silent pass'
+} else { Write-Host 'BAD: missing smoke field was not reported as WARN' -ForegroundColor Red; $fail++ }
+[System.IO.File]::WriteAllText($demoSum, $sumKeep, (New-Object System.Text.UTF8Encoding($false)))
+
+# exit 0 alone is not proof that tests ran. An explicit zero-test line must show
+# as WARN, never as PASS, and must not change the exit code.
+Step 'a zero-test command is a WARN, not a PASS'
+$zeroTest = $fixed2.Replace('| 跑全部测试 | `exit 0` |', "| 跑全部测试 | ``Write-Output 'Tests run: 0'`` |")
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", $zeroTest, (New-Object System.Text.UTF8Encoding($true)))
+$out = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '5'; Feature = 'demo' } | Out-String
+Expect 'stage 5 with a zero-test command stays open' $LASTEXITCODE 0
+if (($out -match '\[WARN\].*tests-green') -and ($out -notmatch '\[PASS\].*tests-green') -and ($out -match 'no test ran')) {
+    Write-Host 'ok: a zero-test command is a WARN, not a PASS'
+} else {
+    Write-Host 'BAD: a zero-test command was not reported as WARN' -ForegroundColor Red; $fail++
+}
+
+# A JVM test command prints no count under -q. With no report written by this
+# run, the gate must still say the tests were not proven to run.
+Step 'a JVM test command without a fresh report is a WARN'
+Set-Content -LiteralPath "$proj\gradlew.bat" -Value '@exit /b 0' -Encoding ASCII
+$jvmTest = $fixed2.Replace('| 跑全部测试 | `exit 0` |', '| 跑全部测试 | `.\gradlew test` |')
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", $jvmTest, (New-Object System.Text.UTF8Encoding($true)))
+$out = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '5'; Feature = 'demo' } | Out-String
+Expect 'stage 5 with a report-free JVM test stays open' $LASTEXITCODE 0
+if (($out -match '\[WARN\].*tests-green') -and ($out -match 'no fresh test report')) {
+    Write-Host 'ok: a JVM test run without a fresh report is a WARN'
+} else {
+    Write-Host 'BAD: a JVM test run without a fresh report was not reported as WARN' -ForegroundColor Red; $fail++
+}
+Remove-Item -LiteralPath "$proj\gradlew.bat" -Force -ErrorAction SilentlyContinue
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", $fixed2, (New-Object System.Text.UTF8Encoding($true)))
 
 # A missing test row is a gap: without a recorded reason it blocks, with one it
 # is a visible WARN (not a silent SKIP and not a PASS).
@@ -821,6 +905,10 @@ if ($s10 -match 'corrections-attributed') {
     Write-Host 'BAD: stage 10 did not report the corrections-attributed row' -ForegroundColor Red
     $fail++
 }
+# No record-skill log exists in this fixture: stage 10 must say so, without
+# blocking (the harness cannot observe Skill calls itself).
+if ($s10 -match '\[WARN\].*skill-log') { Write-Host 'ok: a missing record-skill log is a WARN at stage 10' }
+else { Write-Host 'BAD: a missing record-skill log was not reported' -ForegroundColor Red; $fail++ }
 $sumFixed = $sumMut + "`r`n- lesson_id: demo-lesson`r`n"
 [System.IO.File]::WriteAllText($sumPath, $sumFixed, (New-Object System.Text.UTF8Encoding($false)))
 $ErrorActionPreference = 'Continue'
@@ -1287,6 +1375,26 @@ if (($s4 -match 'incremental scan failed') -and ($s4 -match 'rerun:')) {
 } else { Write-Host 'BAD: staged violation was not self-scanned with a rerun command' -ForegroundColor Red; $fail++ }
 git -C $rlGate reset -q HEAD -- StagedViolation.java
 Remove-Item -LiteralPath "$rlGate\StagedViolation.java" -Force -ErrorAction SilentlyContinue
+
+# Staged clean + unstaged change: scanning the staged half alone and printing
+# PASS hid the unscanned worktree half. The gate must name it as a WARN.
+# The unstaged file must be TRACKED: `git diff --name-only` ignores untracked
+# files, so an untracked fixture would make the assertion pass for the wrong
+# reason.
+Step 'stage 4 warns when an unstaged change sits next to a staged increment'
+Set-Content -LiteralPath "$rlGate\Clean.java" -Value 'public class Clean { }' -Encoding ASCII
+git -C $rlGate add Clean.java
+Add-Content -LiteralPath "$rlGate\AGENTS.md" -Value '<!-- unstaged worktree edit -->' -Encoding ASCII
+$s4c = Invoke-Harness "$rlGate\scripts\stage-gate.ps1" @{ Root = $rlGate; Stage = '4' } | Out-String
+Expect 'stage 4 stays open when only the worktree is dirty' $LASTEXITCODE 0
+if (($s4c -match '\[WARN\]\s+red-lines') -and ($s4c -match 'unstaged') -and ($s4c -notmatch '\[PASS\]\s+red-lines')) {
+    Write-Host 'ok: an unstaged half is named as WARN, not silently passed'
+} else {
+    Write-Host 'BAD: mixed staged/unstaged state was reported as a PASS' -ForegroundColor Red; $fail++
+}
+git -C $rlGate checkout -- AGENTS.md
+git -C $rlGate reset -q HEAD -- Clean.java
+Remove-Item -LiteralPath "$rlGate\Clean.java" -Force -ErrorAction SilentlyContinue
 
 Step 'stage 4 downgrades a missing scan record when nothing is uncommitted'
 Rename-Item -LiteralPath "$rlGate\.harness\metrics\gate.jsonl" -NewName 'gate.jsonl.bak'

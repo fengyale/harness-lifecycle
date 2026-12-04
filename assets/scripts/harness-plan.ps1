@@ -222,8 +222,10 @@ function Invoke-Plan {
     $levelWhy = 'default for a single-module functional change'
     if ($isDdl -or $isRelease) { $levelHint = 'L3'; $levelWhy = $(if ($isDdl) { 'requirement mentions SQL DDL / migration' } else { 'requirement mentions a production rollout' }) }
     elseif ($strongCards.Count -ge 2) {
-        $levelHint = 'L3'
-        $levelWhy = ('requirement points at {0} modules: {1}' -f $strongCards.Count, ((@($strongCards) | ForEach-Object { $_.Name }) -join ', '))
+        # Keyword hits are a hint, not a level. Raising the prefill to L3 on two
+        # card matches let unrelated cards inflate the flow before a diff existed;
+        # the diff-based suggest-flow owns the level, this only asks for review.
+        $levelWhy = ('requirement mentions {0} modules ({1}); confirm touched_modules in stage 1 -- L3 waits for a diff-level trigger (DDL / config / public layer / release)' -f $strongCards.Count, ((@($strongCards) | ForEach-Object { $_.Name }) -join ', '))
     }
 
     # ------------------------------------------------------------ gates
@@ -380,6 +382,16 @@ function Invoke-PlanSelfTest {
         Assert-Case 'DDL requirement adds sql-review' ($rep2 -match '14-sql-review')
         Assert-Case 'DDL requirement adds the migration pair' ($rep2 -match 'db-migrations\.sql')
         Assert-Case 'DDL requirement adds stage 8' ($rep2 -match 'stage 8')
+
+        # Two keyword-strong cards must not raise the prefill to L3: keyword hits
+        # are a hint, and only a diff-level trigger raises the level. The old
+        # prefill did raise it here, which inflated the flow before any diff.
+        [System.IO.File]::WriteAllText((Join-Path $h 'modules\batch.md'),
+            ('# {0} (module card)' + "`n## responsibility`n" + $cnBatch + ' ' + $cnOrderExport) -f $cnBatch, $utf8)
+        $plan4 = Invoke-Plan -RootPath $tmp -Text ($cnOrderExport + ' ' + $cnBatch) -FeatureName 'order-batch'
+        $rep4 = @($plan4.Report) -join "`n"
+        Assert-Case 'two strong cards keep the hint at L2' ($plan4.LevelHint -eq 'L2')
+        Assert-Case 'two strong cards ask for module confirmation' ($rep4 -match 'confirm touched_modules')
 
         $empty = Join-Path $tmp 'empty'
         New-Item -ItemType Directory -Force -Path $empty | Out-Null

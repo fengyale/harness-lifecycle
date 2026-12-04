@@ -39,8 +39,8 @@ description: 需求分析与拆解：收到任何编码需求、准备第一次 
 2. 定位模块，列出受影响的接口、表、前端页面、定时任务、消息
 2b. **多端 / 多页面需求逐端逐页枚举**：把 Web / 移动 / 小程序 / 开放接口，或列表 / 详情 / 编辑等页面**逐个列出**入口、守卫条件、状态与失败路径；不能只写一个"代表端"，其余端留到编码时才发现。只有一端的项目跳过本步并写明"单端"
 3. 与项目硬约束比对，冲突先报，不自行取舍
-4. 按档位落盘：L0 不建记录；L1 在 `.harness/changes/_small.md` 追加一行（字段按表头填齐）；L2/L3 **复制** `.harness/changes/_template/summary.md` 到 `.harness/changes/特性名/summary.md`，**功能点与验收标准 / 影响面（或技术变更清单）/ 任务拆分三节必须写成真内容**，留模板占位符等于没做
-5. L2/L3 跑 `check-summary.ps1 -Feature 特性名 -Stage initial`；不通过不得开始编码（它现在校验的就是上面三节内容，不是只查字段名）。通过后**单独提交一次**（只含 `.harness/` 下文件），再进入编码。L1 的 `_small.md` 行由 `metrics.ps1` 解析，提交时 pre-commit 会核对 diff 是否真的没超过 1 文件 / 30 行
+4. 按档位落盘：L0 不建记录；L1 在 `.harness/changes/_small.md` 追加一行（字段按表头填齐）；L2/L3 **复制** `.harness/changes/_template/summary.md` 到 `.harness/changes/特性名/summary.md`，**功能点与验收标准 / 影响面（或技术变更清单）/ 任务拆分三节 + 「假设与待确认」必须写成真内容**，留模板占位符等于没做
+5. L2/L3 跑 `check-summary.ps1 -Feature 特性名 -Stage initial`；不通过不得开始编码（它现在校验的就是上面三节 + 假设的内容，不是只查字段名）。通过后**单独提交一次**（只含 `.harness/` 下文件），再进入编码。L1 的 `_small.md` 行由 `metrics.ps1` 解析，提交时 pre-commit 会核对 diff 是否真的没超过 1 文件 / 30 行
 6. 无法确认的标 `TODO(待确认)`，**开工前只问一次**
 
 ### 验收描述模板

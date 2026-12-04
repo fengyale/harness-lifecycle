@@ -80,6 +80,12 @@ $tpl = $tpl -replace '(?m)^- 用户：.*$', '- 用户：none'
 $tpl = $tpl -replace '(?m)^- 数据：.*$', '- 数据：无'
 $tpl = $tpl -replace '(?m)^- 接口：.*$', '- 接口：无'
 $tpl = $tpl -replace '(?m)^\| 1 \|.*$', '| 1 | write the code | - | 1h |'
+# The assumption section and the integration / smoke evidence are gate-checked
+# now; fill them the way a real analysis would.
+$tpl = $tpl -replace '(?m)^- 需求假设：.*$', '- 需求假设：无'
+$tpl = $tpl -replace '(?m)^- 待确认：.*$', '- 待确认：无'
+$tpl = $tpl -replace '(?m)^- 集成验证：.*$', '- 集成验证：`integration: demo path verified -> 200`'
+$tpl = $tpl -replace '(?m)^- 冒烟验证：.*$', '- 冒烟验证：`smoke: 不适用: demo 未部署`'
 # Terminal state and cross-repo pointer are close-out fields; filling them like a
 # real summary keeps the final gate honest while the deployment table stays empty.
 $tpl = $tpl -replace '(?m)(?<![A-Za-z0-9_\-])delivery_status:[^\r\n]*', 'delivery_status: 已提交未部署'
