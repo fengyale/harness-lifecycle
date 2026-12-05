@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.38.1",
+    "title": "(门禁收口：严格工作区开关、计划降噪、技能证据复核)",
+    "body": [
+      "- harness-start：plan 预填 touched_modules 只取最高分前 2 个，其余列候选，避免一句需求带出 6 个模块",
+      "- stage-gate：阶段 10 skill-log 在日志存在时逐技能复核 record-skill 记录，缺失只 WARN；新增 -StrictWorktree，把未暂存改动从 WARN 升为 FAIL（默认关）",
+      "- tests-green：零用例检测补齐 Go [no test files] / Mocha 0 passing / RSpec 0 examples，并避免 Go 多包混合输出误报",
+      "- harness-plan：控制台对模块 / 技能 / 表 / 接口各限 5 条，其余提示还有 N 条未展示；返回对象保留完整列表",
+      "- 文档与测试同步"
+    ]
+  },
+  {
     "version": "1.38.0",
     "title": "(门禁可信度：零用例识别、暂存残留告警、需求假设与验证证据)",
     "body": [

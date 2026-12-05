@@ -325,6 +325,7 @@ function Get-ReleaseFiles {
         'README.md',
         'README.en.md',
         'docs/usage-and-mechanism.html',
+        'docs/overview.html',
         'docs/case-study/README.md',
         'docs/case-study/README.en.md',
         ('references/' + $qgName)
@@ -334,6 +335,17 @@ function Get-ReleaseFiles {
         if (Test-Path -LiteralPath (Join-Path $RootPath ($f -replace '/', '\'))) { $out += $f }
     }
     return $out
+}
+
+# git writes CRLF conversion notices to stderr even when it succeeds. Under
+# $ErrorActionPreference='Stop' that becomes a terminating NativeCommandError,
+# so post-apply git calls go through this wrapper and judge the exit code.
+function Invoke-GitChecked {
+    param([string]$RootPath, [string[]]$GitArgs)
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $out = & git -C $RootPath @GitArgs 2>&1 | Out-String } finally { $ErrorActionPreference = $saved }
+    return [pscustomobject]@{ Output = $out; Code = $LASTEXITCODE }
 }
 
 function Write-CommitMessage {
@@ -732,14 +744,14 @@ Write-Host ("  GITHUB_TOKEN=... python tools\publish-releases.py --from " + $Ver
 
 if ($Commit) {
     Write-Host 'committing ...' -ForegroundColor Cyan
-    $addOut = & git -C $Root add @relFiles 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host ('[FAIL] git add failed: ' + $addOut.Trim()) -ForegroundColor Red
+    $add = Invoke-GitChecked -RootPath $Root -GitArgs (@('add') + $relFiles)
+    if ($add.Code -ne 0) {
+        Write-Host ('[FAIL] git add failed: ' + $add.Output.Trim()) -ForegroundColor Red
         exit 1
     }
-    $commitOut = & git -C $Root commit -F $msgPath 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host ('[FAIL] git commit failed: ' + $commitOut.Trim()) -ForegroundColor Red
+    $commit = Invoke-GitChecked -RootPath $Root -GitArgs @('commit', '-F', $msgPath)
+    if ($commit.Code -ne 0) {
+        Write-Host ('[FAIL] git commit failed: ' + $commit.Output.Trim()) -ForegroundColor Red
         exit 1
     }
     Write-Host 'commit: OK (not pushed)' -ForegroundColor Green
@@ -753,9 +765,9 @@ if ($Tag) {
         exit 1
     }
     Write-Host ('tagging v' + $Version + ' ...') -ForegroundColor Cyan
-    $tagOut = & git -C $Root tag ('v' + $Version) 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host ('[FAIL] git tag failed: ' + $tagOut.Trim()) -ForegroundColor Red
+    $tag = Invoke-GitChecked -RootPath $Root -GitArgs @('tag', ('v' + $Version))
+    if ($tag.Code -ne 0) {
+        Write-Host ('[FAIL] git tag failed: ' + $tag.Output.Trim()) -ForegroundColor Red
         exit 1
     }
     Write-Host 'tag: OK (not pushed)' -ForegroundColor Green
