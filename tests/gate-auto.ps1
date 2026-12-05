@@ -210,6 +210,41 @@ if (($out -match '\[WARN\].*tests-green') -and ($out -notmatch '\[PASS\].*tests-
     Write-Host 'BAD: a zero-test command was not reported as WARN' -ForegroundColor Red; $fail++
 }
 
+# Non-JVM runners phrase "zero tests" differently. A green exit with Go's
+# "[no test files]" (or Mocha's "0 passing") must also be a WARN, not a PASS.
+Step 'a zero-test line from a non-JVM runner is a WARN'
+$goTest = $fixed2.Replace('| 跑全部测试 | `exit 0` |', "| 跑全部测试 | ``Write-Output '?   demo/pkg [no test files]'`` |")
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", $goTest, (New-Object System.Text.UTF8Encoding($true)))
+$out = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '5'; Feature = 'demo' } | Out-String
+Expect 'stage 5 with a Go no-test line stays open' $LASTEXITCODE 0
+if (($out -match '\[WARN\].*tests-green') -and ($out -notmatch '\[PASS\].*tests-green') -and ($out -match 'no test ran')) {
+    Write-Host 'ok: a non-JVM zero-test line is a WARN, not a PASS'
+} else {
+    Write-Host 'BAD: a non-JVM zero-test line was not reported as WARN' -ForegroundColor Red; $fail++
+}
+
+# The marker must not over-trigger: a real count, or a mixed Go run where one
+# package has no tests but another ran, is not a zero-test run.
+Step 'a non-JVM zero-test marker does not over-trigger'
+$mochaZero = $fixed2.Replace('| 跑全部测试 | `exit 0` |', "| 跑全部测试 | ``Write-Output '0 passing (3ms)'`` |")
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", $mochaZero, (New-Object System.Text.UTF8Encoding($true)))
+$out = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '5'; Feature = 'demo' } | Out-String
+if (($out -match '\[WARN\].*tests-green') -and ($out -match 'no test ran')) {
+    Write-Host 'ok: Mocha 0 passing is a WARN'
+} else { Write-Host 'BAD: Mocha 0 passing was not a WARN' -ForegroundColor Red; $fail++ }
+$mochaReal = $fixed2.Replace('| 跑全部测试 | `exit 0` |', "| 跑全部测试 | ``Write-Output '10 passing (3ms)'`` |")
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", $mochaReal, (New-Object System.Text.UTF8Encoding($true)))
+$out = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '5'; Feature = 'demo' } | Out-String
+if (($out -match '\[PASS\].*tests-green') -and ($out -notmatch 'no test ran')) {
+    Write-Host 'ok: a real test count is not flagged as zero'
+} else { Write-Host 'BAD: a real test count was flagged as zero' -ForegroundColor Red; $fail++ }
+$goMixed = $fixed2.Replace('| 跑全部测试 | `exit 0` |', "| 跑全部测试 | ``Write-Output '?   demo/cmd [no test files]'; Write-Output 'ok  demo/pkg  0.5s'`` |")
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", $goMixed, (New-Object System.Text.UTF8Encoding($true)))
+$out = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '5'; Feature = 'demo' } | Out-String
+if (($out -match '\[PASS\].*tests-green') -and ($out -notmatch 'no test ran')) {
+    Write-Host 'ok: a mixed Go run with one test-bearing package is not zero'
+} else { Write-Host 'BAD: a mixed Go run was flagged as zero' -ForegroundColor Red; $fail++ }
+
 # A JVM test command prints no count under -q. With no report written by this
 # run, the gate must still say the tests were not proven to run.
 Step 'a JVM test command without a fresh report is a WARN'
@@ -909,6 +944,35 @@ if ($s10 -match 'corrections-attributed') {
 # blocking (the harness cannot observe Skill calls itself).
 if ($s10 -match '\[WARN\].*skill-log') { Write-Host 'ok: a missing record-skill log is a WARN at stage 10' }
 else { Write-Host 'BAD: a missing record-skill log was not reported' -ForegroundColor Red; $fail++ }
+# A log that exists but lacks a declared skill must name the gap: checking only
+# that the file exists let "declared but never recorded" pass silently.
+$skillLogDir = "$proj\.harness\metrics"
+New-Item -ItemType Directory -Force -Path $skillLogDir | Out-Null
+[System.IO.File]::WriteAllText("$skillLogDir\skill-calls.jsonl", ('{"ts":"2026-01-01T00:00:00Z","skill":"coding-skill","feature":"demo"}' + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+$ErrorActionPreference = 'Continue'
+$s10c = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '10'; Feature = 'demo' } | Out-String
+$ErrorActionPreference = $savedEap
+if ($s10c -match 'skill-log.*no record-skill call record for: request-analysis') {
+    Write-Host 'ok: a declared skill without a call record is named'
+} else { Write-Host 'BAD: an unrecorded declared skill was not named' -ForegroundColor Red; $fail++ }
+[System.IO.File]::AppendAllText("$skillLogDir\skill-calls.jsonl", ('{"ts":"2026-01-01T00:00:01Z","skill":"request-analysis","feature":"demo"}' + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+$ErrorActionPreference = 'Continue'
+$s10d = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '10'; Feature = 'demo' } | Out-String
+$ErrorActionPreference = $savedEap
+if (($s10d -match '\[PASS\].*skill-log') -and ($s10d -notmatch '\[WARN\].*skill-log')) {
+    Write-Host 'ok: a fully recorded skill set passes skill-log'
+} else { Write-Host 'BAD: a fully recorded skill set did not pass skill-log' -ForegroundColor Red; $fail++ }
+# "none" may carry an inline reason (check-summary accepts it); it must not be
+# parsed into skills named none/because.
+$noneSum = $sumMut -replace '(?m)(?<![A-Za-z0-9_\-])loaded_skills:[^\r\n]*', 'loaded_skills: none, because no skill applies'
+[System.IO.File]::WriteAllText($sumPath, $noneSum, (New-Object System.Text.UTF8Encoding($false)))
+$ErrorActionPreference = 'Continue'
+$s10e = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '10'; Feature = 'demo' } | Out-String
+$ErrorActionPreference = $savedEap
+if (($s10e -match '\[PASS\].*skill-log') -and ($s10e -notmatch 'no record-skill call record for: none')) {
+    Write-Host 'ok: loaded_skills none with an inline reason is not parsed as skills'
+} else { Write-Host 'BAD: loaded_skills none with a reason was parsed as skills' -ForegroundColor Red; $fail++ }
+[System.IO.File]::WriteAllText($sumPath, $sumMut, (New-Object System.Text.UTF8Encoding($false)))
 $sumFixed = $sumMut + "`r`n- lesson_id: demo-lesson`r`n"
 [System.IO.File]::WriteAllText($sumPath, $sumFixed, (New-Object System.Text.UTF8Encoding($false)))
 $ErrorActionPreference = 'Continue'
@@ -1392,9 +1456,32 @@ if (($s4c -match '\[WARN\]\s+red-lines') -and ($s4c -match 'unstaged') -and ($s4
 } else {
     Write-Host 'BAD: mixed staged/unstaged state was reported as a PASS' -ForegroundColor Red; $fail++
 }
+# The same state must block when the caller asks for a strict worktree (CI /
+# release close-out). Default stays WARN: an unstaged edit is normal mid-task.
+Step 'stage 4 fails on unstaged changes with -StrictWorktree'
+$s4s = Invoke-Harness "$rlGate\scripts\stage-gate.ps1" @{ Root = $rlGate; Stage = '4'; StrictWorktree = $true } | Out-String -Width 4096
+Expect 'stage 4 blocks on unstaged changes under -StrictWorktree' $LASTEXITCODE 1
+if (($s4s -match '\[FAIL\]\s+red-lines') -and ($s4s -match 'AGENTS\.md') -and ($s4s -match 'rerun:')) {
+    Write-Host 'ok: -StrictWorktree turns the unstaged WARN into a task-book FAIL'
+} else {
+    Write-Host 'BAD: -StrictWorktree did not block on unstaged changes' -ForegroundColor Red; $fail++
+}
 git -C $rlGate checkout -- AGENTS.md
+git -C $rlGate checkout -- .harness/metrics/gate.jsonl
 git -C $rlGate reset -q HEAD -- Clean.java
 Remove-Item -LiteralPath "$rlGate\Clean.java" -Force -ErrorAction SilentlyContinue
+# Only untracked, nothing staged: git diff omits untracked files, so strict mode
+# must collect them itself or the "whole worktree" promise is empty.
+Step 'stage 4 -StrictWorktree blocks on an untracked file'
+Set-Content -LiteralPath "$rlGate\OnlyUntracked.java" -Value 'public class OnlyUntracked { }' -Encoding ASCII
+$s4u = Invoke-Harness "$rlGate\scripts\stage-gate.ps1" @{ Root = $rlGate; Stage = '4'; StrictWorktree = $true } | Out-String -Width 4096
+Expect 'stage 4 blocks on an untracked file under -StrictWorktree' $LASTEXITCODE 1
+if (($s4u -match '\[FAIL\]\s+red-lines') -and ($s4u -match 'OnlyUntracked\.java') -and ($s4u -match 'rerun:')) {
+    Write-Host 'ok: an untracked file is named and blocking under -StrictWorktree'
+} else {
+    Write-Host 'BAD: -StrictWorktree did not block on an untracked file' -ForegroundColor Red; $fail++
+}
+Remove-Item -LiteralPath "$rlGate\OnlyUntracked.java" -Force
 
 Step 'stage 4 downgrades a missing scan record when nothing is uncommitted'
 Rename-Item -LiteralPath "$rlGate\.harness\metrics\gate.jsonl" -NewName 'gate.jsonl.bak'

@@ -398,7 +398,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stage-gate.ps1 -Stag
 
 - **需求进来**：`scripts\harness-plan.ps1 -Requirement "需求原文"` 出上下文包（相关模块卡 / 必上技能 / 预计门禁 / 涉及表与接口）；`harness-start` 会自动调用它
 - **改动完成**：`scripts\suggest-flow.ps1` 按实际 diff 定档，直接给出可粘贴的 `flow:` / `touched_modules:`；默认按 `.git/harness-current-task` 过滤，也可显式 `-Feature <名>`
-- **收尾**：`scripts\stage-gate.ps1 -All -Feature <name>`（单跑 `-Stage 10` 不算收尾；`-All` 先刷新 `.harness/lessons.md` / `reviews.md` 索引，再跑 lesson 门禁）
+- **收尾**：`scripts\stage-gate.ps1 -All -Feature <name>`（单跑 `-Stage 10` 不算收尾；`-All` 先刷新 `.harness/lessons.md` / `reviews.md` 索引，再跑 lesson 门禁）。默认允许未暂存改动（只 WARN）；CI 或发版收尾需要「必须扫全量」时加 `-StrictWorktree`，把它升为 FAIL。
 - **复盘 / 删技能**：`scripts\metrics.ps1 -Days 28`（四指标：一次通过率 / 门禁往返 / lead time / 复用率；无数据标 `n/a` / `unknown`，`-SelfTest` 自检）
 
 > 评审结论写进 `summary.md`「评审结论」的固定 7 列表（严重度 / 范围 / 状态 / 指纹 / 问题 / 证据 / 处置）；P0 在阶段 6 只允许 `未修` / `已修`、阶段 7 合并前必须 `已修`，P1 / P2 必须有处置（`已修` / `转待办` / `接受`）；发现行不能写 `不适用`（只用于无问题行）；P0/P1 的指纹先查 `.harness/reviews.md` 复用。

@@ -531,6 +531,7 @@ function Invoke-Start {
     # argument always wins, so a re-run cannot silently move the declaration.
     $hintFlow = ''
     $hintModules = @()
+    $strongCandidates = @()
     $moduleCandidates = @()
     if (-not $NoPlan) {
         $planScript = Join-Path $RootPath 'scripts\harness-plan.ps1'
@@ -556,20 +557,31 @@ function Invoke-Start {
                         $candName = $mm.Groups[1].Value
                         $candScore = [int]$mm.Groups[2].Value
                         if (-not ($moduleCandidates -contains $candName)) { $moduleCandidates += $candName }
-                        # Only a strong match is written: a score-1 card usually
-                        # shares one common word and would send stage 3/5/7/8 to
-                        # the wrong module.
-                        if ($candScore -ge 2 -and -not ($hintModules -contains $candName)) {
-                            $hintModules += $candName
+                        # Only a strong match is a pre-fill candidate: a score-1
+                        # card usually shares one common word and would send stage
+                        # 3/5/7/8 to the wrong module.
+                        if ($candScore -ge 2 -and -not ($strongCandidates -contains $candName)) {
+                            $strongCandidates += $candName
                         }
                     }
                 }
-                $weakCandidates = @($moduleCandidates | Where-Object { $hintModules -notcontains $_ })
-                if (@($hintModules).Count -eq 0 -and $weakCandidates.Count -gt 0) {
-                    Write-Host ('[INFO] module candidates not written: ' + ($weakCandidates -join ', ') + '; confirm and pass -Modules if one is real') -ForegroundColor DarkGray
-                } elseif ($weakCandidates.Count -gt 0) {
-                    Write-Host ('[INFO] weaker module candidates: ' + ($weakCandidates -join ', ')) -ForegroundColor DarkGray
+                # harness-plan prints cards by score (desc) then name, so the first
+                # two strong candidates are the highest-scoring ones. Writing every
+                # score>=2 card let one requirement name six modules and made the
+                # gate compile/test all of them; the rest stay candidates that the
+                # caller confirms with -Modules.
+                $candidatesToWrite = @($strongCandidates | Select-Object -First 2)
+                $notWrittenCandidates = @($moduleCandidates | Where-Object { $candidatesToWrite -notcontains $_ })
+                # An explicit -Modules always wins, so the "pass -Modules" hint
+                # would contradict what the caller just did.
+                if (-not $ModulesExplicit) {
+                    if ($candidatesToWrite.Count -eq 0 -and $notWrittenCandidates.Count -gt 0) {
+                        Write-Host ('[INFO] module candidates not written: ' + ($notWrittenCandidates -join ', ') + '; confirm and pass -Modules if one is real') -ForegroundColor DarkGray
+                    } elseif ($notWrittenCandidates.Count -gt 0) {
+                        Write-Host ('[INFO] other module candidates not written (cap: top 2; confirm and pass -Modules if real): ' + ($notWrittenCandidates -join ', ')) -ForegroundColor DarkGray
+                    }
                 }
+                $hintModules = $candidatesToWrite
                 Write-Host '--- end of plan ---' -ForegroundColor Cyan
             }
         }
@@ -770,7 +782,9 @@ function Invoke-StartSelfTest {
         $stubPlan = @(
             "Write-Host 'harness plan (stub)'",
             "Write-Host '  level hint  : L3 -- stub hint'",
-            "Write-Host '  - core  (score 2)  [.harness/modules/core.md]'",
+            "Write-Host '  - core  (score 5)  [.harness/modules/core.md]'",
+            "Write-Host '  - extra  (score 2)  [.harness/modules/extra.md]'",
+            "Write-Host '  - third  (score 2)  [.harness/modules/third.md]'",
             "Write-Host '  - weak  (score 1)  [.harness/modules/weak.md]'",
             'exit 0'
         ) -join "`r`n"
@@ -785,6 +799,8 @@ function Invoke-StartSelfTest {
         Assert-Case 'plan hint fills touched_modules when -Modules is not passed' ($textP -match '(?m)(?<![A-Za-z0-9_\-])touched_modules: core')
         Assert-Case 'pre-fill names the plan as its source' ($logP -match 'plan hint')
         Assert-Case 'weak module candidates are not pre-filled' (($textP -match '(?m)(?<![A-Za-z0-9_\-])touched_modules: core') -and ($textP -notmatch 'touched_modules:[^\r\n]*weak'))
+        Assert-Case 'only the top two strong candidates are pre-filled' (($textP -match '(?m)(?<![A-Za-z0-9_\-])touched_modules: core, extra') -and ($textP -notmatch 'third'))
+        Assert-Case 'overflowing strong candidates are listed for confirmation' ($logP -match 'other module candidates not written.*third')
         Assert-Case 'weak module candidates are listed for confirmation' (($logP -match 'weaker module candidates|module candidates not written') -and ($logP -match 'weak'))
         Assert-Case 'a plan-hinted start still blocks on placeholder content' ($codeP -eq 1)
 

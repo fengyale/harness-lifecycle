@@ -21,6 +21,7 @@
   USAGE  (no pwsh on Windows PS 5.1; Bypass required by execution policy)
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stage-gate.ps1 -ListStages
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stage-gate.ps1 -Stage 4 -Feature <name>
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stage-gate.ps1 -Stage 4 -Feature <name> -StrictWorktree
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stage-gate.ps1 -All -Feature <name>
 
   EXIT CODE  0 = ready (HUMAN items may remain) / 1 = not ready
@@ -34,6 +35,7 @@ param(
     [string]$Root = (Get-Location).Path,
     [switch]$All,
     [switch]$ListStages,
+    [switch]$StrictWorktree,
     [switch]$NoExit
 )
 
@@ -153,7 +155,7 @@ $stageDefs = @(
         @{ Id='change-size';    Kind='HUMAN'; Text='change size <= 40% of touched files' }
     )
     New-Stage '4' 'static check' @(
-        @{ Id='red-lines';   Kind='AUTO'; Text='staged increment is scanned when present; unstaged changes are warned about, never silently passed; otherwise the last pre-commit scan record (missing record -> WARN)' },
+        @{ Id='red-lines';   Kind='AUTO'; Text='staged increment is scanned when present; unstaged changes are warned about, never silently passed (-StrictWorktree turns that WARN into a FAIL); otherwise the last pre-commit scan record (missing record -> WARN)' },
         @{ Id='gate-proven'; Kind='AUTO'; Text='pre-commit and pre-merge-commit are harness hooks calling red-line-scan' }
     )
     New-Stage '5' 'test (unit + integration)' @(
@@ -174,7 +176,7 @@ $stageDefs = @(
         @{ Id='review-p0-closed'; Kind='AUTO'; Text='no P0 is still open at merge (fix it, re-run stage 5/6, then merge)' },
         @{ Id='compiles';    Kind='AUTO';  Text='compile / type-check command from AGENTS.md exits 0 (placeholder row -> SKIP, missing row -> BLOCKED)' },
         @{ Id='tests-green'; Kind='AUTO';  Text='test command from AGENTS.md exits 0; missing/placeholder row needs test_skip_reason (WARN), otherwise BLOCKED' },
-        @{ Id='red-lines';   Kind='AUTO'; Text='staged increment is scanned when present; unstaged changes are warned about, never silently passed; otherwise the last pre-commit scan record (missing record -> WARN)' },
+        @{ Id='red-lines';   Kind='AUTO'; Text='staged increment is scanned when present; unstaged changes are warned about, never silently passed (-StrictWorktree turns that WARN into a FAIL); otherwise the last pre-commit scan record (missing record -> WARN)' },
         @{ Id='gate-proven'; Kind='AUTO'; Text='pre-commit and pre-merge-commit are harness hooks calling red-line-scan' }
     )
     New-Stage '8' 'deploy (conditional)' @(
@@ -191,7 +193,7 @@ $stageDefs = @(
         @{ Id='open-p0-findings'; Kind='AUTO';  Text='no review finding is still open at P0 (reviews.md is refreshed by the lesson step above)' },
         @{ Id='corrections-attributed'; Kind='AUTO'; Text='corrections carry a lesson_id so they can be promoted' },
         @{ Id='summary-fields-final'; Kind='AUTO'; Text='summary.md fields are complete and valid' },
-        @{ Id='skill-log'; Kind='AUTO'; Text='loaded_skills has a record-skill log; a missing whole log is a WARN (guidance, not a block)' },
+        @{ Id='skill-log'; Kind='AUTO'; Text='every loaded_skills entry has a record-skill call record; a missing whole log or an unrecorded skill is a WARN (guidance, not a block)' },
         @{ Id='checks-really-fail'; Kind='HUMAN'; Text='opened every promoted lesson check and confirmed it fails when that lesson is reintroduced' },
         @{ Id='metrics-normal';   Kind='HUMAN'; Text='no new error type left unrecorded' }
     )
@@ -219,6 +221,54 @@ function Get-SummaryFieldValue {
     $parts = @($raw -split '`' | ForEach-Object { $_.Trim() } | Where-Object { $_.Length -gt 0 })
     if ($parts.Count -gt 0) { return $parts[0] }
     return $raw
+}
+
+# Parse loaded_skills into individual names. This accepts both the template's
+# whole-field backtick form and per-item backticks; check-summary.ps1 only reads
+# the first backtick piece, so this side is deliberately more permissive (it can
+# only add WARNs the other gate would miss, never hide one). Parenthesised
+# explanations are dropped, and a value starting with "none" yields no names.
+function Get-LoadedSkillNamesFromText {
+    param([string]$Text)
+    $out = New-Object System.Collections.Generic.List[string]
+    if (-not $Text) { return @() }
+    $m = [regex]::Match($Text, '(?m)^[ \t]*(?:[-*][ \t]+)?[^\r\n]*?(?<![A-Za-z0-9_\-])loaded_skills:[ \t]*([^\r\n]*)')
+    if (-not $m.Success) { return @() }
+    $raw = ($m.Groups[1].Value -split '[\uFF08(]')[0]
+    $raw = ($raw -replace '[`<>]', '').Trim()
+    # Match check-summary.ps1: "none" may carry an inline reason
+    # ("none, because ..."), and a lone "-" means no skills.
+    if ($raw -match '(?i)^none\b') { return @() }
+    if ($raw -match '^-(\s|$)') { return @() }
+    foreach ($part in ($raw -split '[,;\uFF0C\u3001]')) {
+        $n = $part.Trim()
+        if (-not $n) { continue }
+        $n = ($n -split '\s+')[0]
+        if ($n -match '^[A-Za-z0-9._-]+$') { $out.Add($n) }
+    }
+    return @($out | Select-Object -Unique)
+}
+
+# Read the record-skill JSONL and return the skills recorded for this feature.
+# A malformed line is skipped (never trusted as evidence). An entry with no
+# feature field counts; a literal feature=none does not match a named feature
+# (same as check-summary.ps1's cross-check).
+function Get-RecordedSkillNames {
+    param([string]$LogPath, [string]$FeatureName)
+    $out = New-Object System.Collections.Generic.List[string]
+    if (-not $LogPath -or -not (Test-Path -LiteralPath $LogPath)) { return @() }
+    foreach ($line in @([System.IO.File]::ReadAllLines($LogPath, [System.Text.Encoding]::UTF8))) {
+        if (-not $line -or -not $line.Trim()) { continue }
+        try {
+            $entry = $line | ConvertFrom-Json
+            if (-not $entry.skill) { continue }
+            $feat = if ($entry.feature) { [string]$entry.feature } else { '' }
+            if (-not $FeatureName -or -not $feat -or $feat -eq $FeatureName) {
+                $out.Add([string]$entry.skill)
+            }
+        } catch { }
+    }
+    return @($out | Select-Object -Unique)
 }
 
 function Test-SummaryTextPlaceholder {
@@ -558,7 +608,7 @@ function Get-GitUtf8Output {
 # historical record is the only evidence, and a missing record is a WARN (not
 # FAIL): a new task legitimately has nothing to scan yet.
 function Invoke-IncrementalRedLineScan {
-    param([string]$ProjectRoot)
+    param([string]$ProjectRoot, [switch]$Strict)
     $scanner = Join-Path $ProjectRoot 'scripts\red-line-scan.ps1'
     if (-not (Test-Path -LiteralPath $scanner)) {
         return @{ Ok=$false; Detail='scripts\red-line-scan.ps1 is missing; the red-line gate cannot run' }
@@ -571,8 +621,31 @@ function Invoke-IncrementalRedLineScan {
     $unstagedText = (Get-GitUtf8Output -ProjectRoot $ProjectRoot -GitArgs @('diff', '--name-only', '--diff-filter=ACMR')).Text
     $staged = @($stagedText -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     $unstaged = @($unstagedText -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    if ($staged.Count -eq 0 -and $unstaged.Count -eq 0) { return @{ Ok=$null } }
+    # Strict mode means "the whole worktree is covered". git diff omits untracked
+    # files, so they are collected only when the caller opted in; the default
+    # path keeps its old WARN-only shape.
+    $untracked = @()
+    if ($Strict) {
+        $untrackedText = (Get-GitUtf8Output -ProjectRoot $ProjectRoot -GitArgs @('ls-files', '--others', '--exclude-standard')).Text
+        $untracked = @($untrackedText -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    }
+    $gap = @(@($unstaged) + @($untracked) | Where-Object { $_ } | Select-Object -Unique)
+    if ($staged.Count -eq 0 -and $gap.Count -eq 0) { return @{ Ok=$null } }
+    # Strict FAIL text is a task book: what was not scanned, the exact files, and
+    # the command to re-run after git add.
+    $gapDetail = ''
+    if ($gap.Count -gt 0) {
+        $shown = @($gap | Select-Object -First 10)
+        $more = if ($gap.Count -gt $shown.Count) { ' (+' + ($gap.Count - $shown.Count) + ' more)' } else { '' }
+        $gateScript = Join-Path $ProjectRoot 'scripts\stage-gate.ps1'
+        $rerun = 'rerun: ' + $PS + ' -NoProfile -ExecutionPolicy Bypass -File "' + $gateScript + '" -Root "' + $ProjectRoot + '"'
+        if ($Stage) { $rerun += ' -Stage ' + $Stage } else { $rerun += ' -All' }
+        if ($Feature) { $rerun += ' -Feature ' + $Feature }
+        $rerun += ' -StrictWorktree'
+        $gapDetail = ('unstaged / untracked file(s) NOT scanned: ' + ($shown -join ', ') + $more + '; run git add so stage 4/7 judges the whole change; ' + $rerun)
+    }
     if ($staged.Count -eq 0) {
+        if ($Strict) { return @{ Ok=$false; Detail=$gapDetail } }
         return @{ Ok=$true; Warn=$true; Detail='working tree has unstaged changes; stage them (git add) so the incremental scan covers them' }
     }
     $tmp = [System.IO.Path]::GetTempFileName()
@@ -586,8 +659,9 @@ function Invoke-IncrementalRedLineScan {
             # The staged half passed. The scanner reads the index blob on purpose,
             # so an unstaged diff cannot be judged against it; say so instead of
             # letting "staged clean + worktree dirty" look like a full PASS.
-            if ($unstaged.Count -gt 0) {
-                return @{ Ok=$true; Warn=$true; Detail=('incremental scan passed (staged diff); ' + $unstaged.Count + ' unstaged file(s) are NOT scanned: run git add so stage 4/7 judges the whole change') }
+            if ($gap.Count -gt 0) {
+                if ($Strict) { return @{ Ok=$false; Detail=('incremental scan passed (staged diff); ' + $gapDetail) } }
+                return @{ Ok=$true; Warn=$true; Detail=('incremental scan passed (staged diff); ' + [string]$unstaged.Count + ' unstaged file(s) are NOT scanned: run git add so stage 4/7 judges the whole change') }
             }
             return @{ Ok=$true; Detail='incremental scan passed (staged diff)' }
         }
@@ -819,6 +893,9 @@ function Get-NoTestEvidence {
         # to run" for an empty module; a report written by this same run proves
         # other tests did execute, so that output must not turn green into WARN.
         if ($isJvmTest -and $fresh) { return '' }
+        # Go prints one "[no test files]" line per testless package; an "ok pkg"
+        # line proves other packages ran tests in the same invocation.
+        if ($hit -match '^\[no test files\]$' -and ($Output -match '(?m)^ok\s+\S+')) { return '' }
         return ('no test ran (' + $hit + ')')
     }
     if ($isJvmTest -and -not $fresh) { return 'no fresh test report was found under target/surefire-reports, target/failsafe-reports or build/test-results' }
@@ -963,7 +1040,7 @@ function Get-SectionBody {
 }
 
 function Test-Criterion {
-    param($Criterion, [string]$FeatureName, [string]$ProjectRoot)
+    param($Criterion, [string]$FeatureName, [string]$ProjectRoot, [switch]$StrictWorktree)
 
     $summary = Get-SummaryText -FeatureName $FeatureName
     $S = $RULES.summarySections
@@ -1272,14 +1349,16 @@ function Test-Criterion {
             return (Get-EvidenceFieldResult -FeatureName $FeatureName -Name 'smoke')
         }
         'skill-log' {
-            # The harness cannot see a Skill invocation; the most it can do is
-            # notice that no call log exists at all. WARN only: an upgraded
-            # project that never adopted record-skill must not be blocked.
+            # The harness cannot observe a Skill invocation, so this is still
+            # self-reported evidence. What it can do is make an empty claim
+            # visible: when the log exists, every declared skill must have at
+            # least one call record. WARN only: an upgraded project that never
+            # adopted record-skill must not be blocked.
             $skillText = Get-SummaryText -FeatureName $FeatureName
             if (-not $skillText) { return @{ Ok=$false; Detail='no summary.md' } }
             if (Test-InvestigationSummary -Text $skillText) { return @{ Ok=$true; Detail='investigation record: skill log not required' } }
-            $loaded = Get-SummaryFieldValue -FeatureName $FeatureName -Name 'loaded_skills'
-            if (-not $loaded -or $loaded -match '(?i)^(none|-)$') { return @{ Ok=$true; Detail='no loaded_skills to verify' } }
+            $loadedNames = @(Get-LoadedSkillNamesFromText -Text $skillText)
+            if ($loadedNames.Count -eq 0) { return @{ Ok=$true; Detail='no loaded_skills to verify' } }
             $cfgPath = Join-Path $ProjectRoot 'scripts\harness-required.json'
             if (-not (Test-Path -LiteralPath $cfgPath)) { return @{ Ok=$true; Detail='skillEvidence config missing; log check skipped' } }
             $rel = ''
@@ -1289,13 +1368,20 @@ function Test-Criterion {
             } catch { }
             if (-not $rel) { return @{ Ok=$true; Detail='skillEvidence.log not configured' } }
             $full = Join-Path $ProjectRoot ($rel -replace '/', '\')
-            if (Test-Path -LiteralPath $full) { return @{ Ok=$true; Detail='record-skill log present' } }
-            return @{ Ok=$true; Warn=$true; Detail=('no record-skill log at ' + $rel + '; call scripts\record-skill.ps1 -Skill <name> when a skill is used (guidance, not a block)') }
+            if (-not (Test-Path -LiteralPath $full)) {
+                return @{ Ok=$true; Warn=$true; Detail=('no record-skill log at ' + $rel + '; call scripts\record-skill.ps1 -Skill <name> when a skill is used (guidance, not a block)') }
+            }
+            $recorded = @(Get-RecordedSkillNames -LogPath $full -FeatureName $FeatureName)
+            $missing = @($loadedNames | Where-Object { $recorded -notcontains $_ })
+            if ($missing.Count -gt 0) {
+                return @{ Ok=$true; Warn=$true; Detail=('loaded_skills has no record-skill call record for: ' + ($missing -join ', ') + '; run scripts\record-skill.ps1 -Skill <name> as each skill is used (guidance, not a block)') }
+            }
+            return @{ Ok=$true; Detail='record-skill log covers every declared skill' }
         }
         'red-lines' {
             # An uncommitted change is judged here, not from an older commit's
             # record. This is why stage 4/7 can be trusted before a commit.
-            $scan = Invoke-IncrementalRedLineScan -ProjectRoot $ProjectRoot
+            $scan = Invoke-IncrementalRedLineScan -ProjectRoot $ProjectRoot -Strict:$StrictWorktree
             if ($null -ne $scan.Ok) { return $scan }
             # Clean tree: fall back to the last pre-commit scan. A legacy project
             # carries hundreds of historical violations, so a full scan would
@@ -1422,7 +1508,7 @@ foreach ($d in $targets) {
             Write-Host ("  [MANUAL] {0,-20} {1}" -f $c.Id, $c.Text) -ForegroundColor DarkGray
             continue
         }
-        $r = Test-Criterion -Criterion $c -FeatureName $Feature -ProjectRoot $rootPath
+        $r = Test-Criterion -Criterion $c -FeatureName $Feature -ProjectRoot $rootPath -StrictWorktree:$StrictWorktree
         # A documented skip is visible and non-blocking (WARN); an undocumented
         # skip is still a FAIL from Test-Criterion.
         if ($r.Warn) {

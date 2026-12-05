@@ -32,7 +32,7 @@ All six can be decided before delivery. Nobody had written the decision down. `A
 
 It is not a code generator and does not replace human review; it turns "the conditions that must hold before delivery" into executable gates and records.
 
-- `loaded_skills` is **structured self-reporting**, not platform telemetry: call `scripts\record-skill.ps1 -Skill <name>` at the moment a Skill is invoked, and `check-summary` cross-checks the claim against the log (a missing record is a WARN). It proves a record exists, not that the model read the file; the `metrics.ps1` load rate still comes from the summary.
+- `loaded_skills` is **structured self-reporting**, not platform telemetry: call `scripts\record-skill.ps1 -Skill <name>` at the moment a Skill is invoked, and `check-summary` plus `stage-gate -Stage 10` cross-check the claim against the log (a missing record is a WARN). It proves a record exists, not that the model read the file; the `metrics.ps1` load rate still comes from the summary.
 - Stages 5/7 require `test_skip_reason` in `summary.md` when no runnable test command exists; missing reason is a FAIL, a written reason downgrades to WARN (never PASS), counted separately. `touched_modules: none` follows the same rule: a real reason is a WARN, while `-` / `n/a` / `none` stays a FAIL (the template's `-` means "a test command exists", not "skip"). A module-scoped test failure may also downgrade to WARN when the reason names that module (only commands declared by touched modules are excusable; a whole-tree failure never is).
 - `harness-start` supports an optional project-configured environment probe: `mcpProbe.entries` in `scripts/harness-required.json`, each `{name, command}` (command is a cheap reachability check, exit 0 = reachable); unreachable entries print a WARN with a hint, an empty list stays silent.
 - `suggest-flow` scopes by the current feature (`.git/harness-current-task` or `-Feature`); module names come from module cards or path inference and are candidates, not project truth.
@@ -245,6 +245,7 @@ Old `summary.md` files predate fields such as `lesson_id` / `sql_review` / `deli
 | Requirement / modules / gates | `scripts\harness-plan.ps1 -Requirement "..."` | runs inside `harness-start`; can also run alone, read-only |
 | After the change | `scripts\suggest-flow.ps1` | L0–L3 from the real diff, pre-fills `flow:` / `touched_modules:` |
 | Stage gate | `scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature <name>` | compile / test criteria really run the `AGENTS.md` commands; a single stage is for mid-task checks |
+| Strict worktree | `scripts\stage-gate.ps1 -Stage 4/7 -StrictWorktree` | turns the unstaged / untracked-change WARN into a FAIL; off by default, use in CI / release close-out |
 | Wrap-up | `scripts\stage-gate.ps1 -All -Feature <name>` | recomputes every applicable stage in order; a single `-Stage` is not a close-out |
 | Resume | run `scripts\harness-start.ps1 -Feature <name>` again | read-only summary; only Stage 1 by default, `-All` with `-ResumeFull` |
 | Metrics | `scripts\metrics.ps1` | four proxies; `n/a` / `unknown` when there is no data |

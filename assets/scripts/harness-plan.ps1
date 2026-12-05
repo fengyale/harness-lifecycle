@@ -260,8 +260,14 @@ function Invoke-Plan {
 
     $lines.Add('module cards (read these first; one card covers one place where things break):')
     if ($cardHits.Count -gt 0) {
-        foreach ($c in $cardHits) {
+        # A candidate list, not a decision: show the top few and point at the
+        # index. The full list stays in the returned object.
+        $shownCards = @($cardHits | Select-Object -First 5)
+        foreach ($c in $shownCards) {
             $lines.Add(('  - {0}  (score {1})  [.harness/modules/{2}]' -f $c.Name, $c.Score, $c.File))
+        }
+        if ($cardHits.Count -gt $shownCards.Count) {
+            $lines.Add(('  ... {0} more module candidate(s) not shown; see .harness/modules/README.md' -f ($cardHits.Count - $shownCards.Count)))
         }
     } elseif ($allCards.Count -gt 0) {
         $lines.Add(('  - {0}' -f $cnNoMatch))
@@ -283,10 +289,16 @@ function Invoke-Plan {
         }
         $listed.Add($s)
     }
-    foreach ($row in $skillHits) {
-        if ($listed -contains $row.Name) { continue }
+    # Same cap as modules: a matched-skill list is a hint. Five is more than a
+    # task normally loads; the rest stays in .harness/skills/README.md.
+    $matchedRows = @($skillHits | Where-Object { $listed -notcontains $_.Name })
+    $shownRows = @($matchedRows | Select-Object -First 5)
+    foreach ($row in $shownRows) {
         $lines.Add(('  - {0}  [{1}]  (matched)' -f $row.Name, $row.Category))
         $listed.Add($row.Name)
+    }
+    if ($matchedRows.Count -gt $shownRows.Count) {
+        $lines.Add(('  ... {0} more matched skill(s) not shown; open .harness/skills/README.md' -f ($matchedRows.Count - $shownRows.Count)))
     }
     if ($skillRows.Count -eq 0) {
         $lines.Add('  - no .harness/skills/README.md index; fall back to .harness/rules/ and say so')
@@ -298,10 +310,18 @@ function Invoke-Plan {
     $lines.Add('  - note: an L1 result from suggest-flow skips the summary gates (write .harness/changes/_small.md)')
     $lines.Add('')
 
-    $lines.Add('tables / interfaces in scope:')
-    if ($tables.Count -gt 0) { $lines.Add(('  tables     : {0}' -f ($tables -join ', '))) }
+    $lines.Add('tables / interfaces in scope (candidates, confirm by hand):')
+    if ($tables.Count -gt 0) {
+        $shownTables = @($tables | Select-Object -First 5)
+        $tSuffix = if ($tables.Count -gt $shownTables.Count) { (' (+{0} more)' -f ($tables.Count - $shownTables.Count)) } else { '' }
+        $lines.Add(('  tables     : {0}{1}' -f ($shownTables -join ', '), $tSuffix))
+    }
     else { $lines.Add('  tables     : ' + $cnNoMatch) }
-    if ($interfaces.Count -gt 0) { $lines.Add(('  interfaces : {0}' -f ($interfaces -join ', '))) }
+    if ($interfaces.Count -gt 0) {
+        $shownInterfaces = @($interfaces | Select-Object -First 5)
+        $iSuffix = if ($interfaces.Count -gt $shownInterfaces.Count) { (' (+{0} more)' -f ($interfaces.Count - $shownInterfaces.Count)) } else { '' }
+        $lines.Add(('  interfaces : {0}{1}' -f ($shownInterfaces -join ', '), $iSuffix))
+    }
     else { $lines.Add('  interfaces : ' + $cnNoMatch) }
     if ($tables.Count -eq 0 -and $interfaces.Count -eq 0) {
         $lines.Add(('  ({0}: .harness/wiki has no matching row; read the code, then fill the wiki)' -f $cnNoMatch))
@@ -349,11 +369,15 @@ function Invoke-PlanSelfTest {
         [System.IO.File]::WriteAllText((Join-Path $h 'modules\order.md'),
             ('# {0} (module card)' + "`n## responsibility`n" + $cnOrderExport) -f $cnOrderExport, $utf8)
 
-        $skillMd = '# skills' + "`n" +
-                   '| category | skill | description |' + "`n" +
-                   '| --- | --- | --- |' + "`n" +
-                   ('| biz-dev | `excel-import-export` | {0} {1} {2} |' -f $cnOrderExport, $cnBatch, $cnWhen) + "`n"
-        [System.IO.File]::WriteAllText((Join-Path $h 'skills\README.md'), $skillMd, $utf8)
+        $skillLines = New-Object System.Collections.Generic.List[string]
+        $skillLines.Add('# skills')
+        $skillLines.Add('| category | skill | description |')
+        $skillLines.Add('| --- | --- | --- |')
+        $skillLines.Add(('| biz-dev | `excel-import-export` | {0} {1} {2} |' -f $cnOrderExport, $cnBatch, $cnWhen))
+        for ($i = 1; $i -le 6; $i++) {
+            $skillLines.Add(('| biz-dev | `skill-{0:D2}` | {1} {2} {3} |' -f $i, $cnOrderExport, $cnBatch, $cnWhen))
+        }
+        [System.IO.File]::WriteAllText((Join-Path $h 'skills\README.md'), (($skillLines -join "`n") + "`n"), $utf8)
 
         $tableMd = ('# {0}' -f $cnTableHeader) + "`n" +
                    ('### `demo_order` ({0})' -f $cnOrderExport) + "`n" +
@@ -375,6 +399,9 @@ function Invoke-PlanSelfTest {
         Assert-Case 'plan lists the fixed gates' ($rep -match 'stage 1' -and $rep -match 'stage 10')
         Assert-Case 'plan shows the feature directory' ($rep -match 'order-export/summary\.md')
         Assert-Case 'plan without SQL adds no sql-review line' (-not ($rep -match '14-sql-review'))
+        # The returned object keeps every hit; the report is capped so a keyword
+        # sweep cannot bury the agent in a dozen "matched" rows.
+        Assert-Case 'the report caps matched skills at 5' (($plan.SkillHits.Count -eq 7) -and ($rep -match 'more matched skill') -and ($rep -notmatch 'skill-05') -and ($rep -notmatch 'skill-06'))
 
         $plan2 = Invoke-Plan -RootPath $tmp -Text ('ddl ' + $cnOrderExport) -FeatureName ''
         $rep2 = @($plan2.Report) -join "`n"
@@ -399,6 +426,22 @@ function Invoke-PlanSelfTest {
         $rep3 = @($plan3.Report) -join "`n"
         Assert-Case 'empty project marks tables as not matched' ($rep3.Contains($plan3.NoMatchText))
         Assert-Case 'empty project has no invented card' (@($plan3.ModuleHits).Count -eq 0)
+
+        # Caps: the report shows at most 5 per category; the returned object keeps
+        # every hit. Removing any Select-Object -First 5 must turn these red.
+        for ($i = 1; $i -le 6; $i++) {
+            [System.IO.File]::WriteAllText((Join-Path $h ('modules\extra{0}.md' -f $i)),
+                (('# extra {0}' -f $i) + "`n" + $cnOrderExport), $utf8)
+        }
+        $tableExtra = $tableMd + "`n" + ((1..6 | ForEach-Object { ('### `extra_table_{0}` ({1})' -f $_, $cnOrderExport) }) -join "`n")
+        [System.IO.File]::WriteAllText((Join-Path $h ('wiki\' + $cnTableHeader + '.md')), $tableExtra, $utf8)
+        $apiExtra = $apiMd + "`n" + ((1..6 | ForEach-Object { ('- **GET** `/api/extra/{0}` -- {1}' -f $_, $cnOrderExport) }) -join "`n")
+        [System.IO.File]::WriteAllText((Join-Path $h ('wiki\' + $cnApiHeader + '.md')), $apiExtra, $utf8)
+        $plan6 = Invoke-Plan -RootPath $tmp -Text ($cnOrderExport + ' ' + $cnBatch) -FeatureName 'caps'
+        $rep6 = @($plan6.Report) -join "`n"
+        Assert-Case 'module output is capped at 5' ((@($plan6.ModuleHits).Count -gt 5) -and (@([regex]::Matches($rep6, '\[\.harness/modules/')).Count -eq 5))
+        Assert-Case 'table output is capped with a +N note' ($rep6 -match 'tables\s+:.*\(\+2 more\)')
+        Assert-Case 'interface output is capped with a +N note' ((@($plan6.Interfaces).Count -gt 5) -and ($rep6 -match 'interfaces\s+:.*\(\+2 more\)'))
     } finally {
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     }

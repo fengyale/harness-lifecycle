@@ -181,7 +181,7 @@
 ## AI 编码纪律（与 `开发流程规范.md` 保持一致，此处只留摘要）
 
 - **开工第一件事**：见文件顶部「开工第一件事（不可跳过）」。L2/L3 先跑 `scripts\harness-start.ps1 -Feature 特性名 -Requirement "需求原文"`（出上下文、建 summary 骨架、过 Stage 1、写 `.git/harness-task-started` 与 `.git/harness-current-task`），Stage 1 通过后再改代码；L0/L1 先在回复里写明档位，再走轻量路径。`requireTaskStart` **默认 true**（新装与升级都启用），L0 / 纯文档 / harness-only / merge 提交不受影响；pre-commit 只在提交 `summary.md` 时校验 marker。确需关闭的，改 false 并写清原因。
-- **收尾必须跑 -All**：`scripts\stage-gate.ps1 -All -Feature 特性名`；单阶段 `-Stage` 只用于中途复核，不能作为收尾依据。
+- **收尾必须跑 -All**：`scripts\stage-gate.ps1 -All -Feature 特性名`；单阶段 `-Stage` 只用于中途复核，不能作为收尾依据。发版 / CI 收尾需要全量扫描时加 `-StrictWorktree`（未暂存 / 未跟踪改动从 WARN 升为 FAIL）。
 - **加载技能就记一笔**：每真正调用一个技能，顺手跑 `scripts\record-skill.ps1 -Skill <名>`（不填 `-Feature` 时读 `.git/harness-current-task`）。`loaded_skills` 是自报，日志是它的证据；阶段 10 会对「声明但无调用记录」的技能报 WARN。
 - **超限例外**：跨模块改造、数据迁移、上线评审可多读，在 `summary.md` 写一行「额外读取：… ｜ 原因：…」。
 - **单次变更量 ≤ 文件总量的 40%**，超过必须拆分；每次改完必须过上面的"必跑命令"。多智能体并行时，读代码可并行，**编译 / 测试 / 迁移一次只跑一个**，避免共享 target 与 fixture 互相污染
