@@ -1,7 +1,14 @@
-HARNESS-LIFECYCLE VERSION 1.38.1
+HARNESS-LIFECYCLE VERSION 1.38.2
 
 changelog
 ---------
+1.38.2  (严格工作区与计划降噪收口：harness 路径豁免、中文路径、技能日志通配)
+- 严格工作区：-StrictWorktree 排除 harness 自身路径（AGENTS.md / .harness/ / 平台目录；harnessTracked:false 时 scripts/ 也不计入），并修复中文路径被 git 转义后漏过滤的问题；默认 WARN 行为不变
+- harness-plan：技能 / 表 / 接口要求至少 2 个词命中，简单 CRUD 不再带出 redis-cache / rule-engine / slow-sql 和无关表；无命中时提示去查技能索引
+- record-skill：没有 -Feature 且没有 harness-current-task 指针时写空 feature（通配），修复“先加载技能、后跑 harness-start”被误判未记录
+- tests-green：零用例措辞补 0 specs / Ran 0 tests，去掉会误伤 0 passed, 10 failed 的 Tests: 0 passed
+- 文档与测试同步
+
 1.38.1  (门禁收口：严格工作区开关、计划降噪、技能证据复核)
 - harness-start：plan 预填 touched_modules 只取最高分前 2 个，其余列候选，避免一句需求带出 6 个模块
 - stage-gate：阶段 10 skill-log 在日志存在时逐技能复核 record-skill 记录，缺失只 WARN；新增 -StrictWorktree，把未暂存改动从 WARN 升为 FAIL（默认关）
