@@ -749,9 +749,11 @@ if ($Commit) {
         Write-Host ('[FAIL] git add failed: ' + $add.Output.Trim()) -ForegroundColor Red
         exit 1
     }
-    $commit = Invoke-GitChecked -RootPath $Root -GitArgs @('commit', '-F', $msgPath)
-    if ($commit.Code -ne 0) {
-        Write-Host ('[FAIL] git commit failed: ' + $commit.Output.Trim()) -ForegroundColor Red
+    # Do not name these $commit / $tag: PowerShell is case-insensitive and the
+    # -Commit / -Tag switch variables are type-constrained to SwitchParameter.
+    $commitRes = Invoke-GitChecked -RootPath $Root -GitArgs @('commit', '-F', $msgPath)
+    if ($commitRes.Code -ne 0) {
+        Write-Host ('[FAIL] git commit failed: ' + $commitRes.Output.Trim()) -ForegroundColor Red
         exit 1
     }
     Write-Host 'commit: OK (not pushed)' -ForegroundColor Green
@@ -765,9 +767,9 @@ if ($Tag) {
         exit 1
     }
     Write-Host ('tagging v' + $Version + ' ...') -ForegroundColor Cyan
-    $tag = Invoke-GitChecked -RootPath $Root -GitArgs @('tag', ('v' + $Version))
-    if ($tag.Code -ne 0) {
-        Write-Host ('[FAIL] git tag failed: ' + $tag.Output.Trim()) -ForegroundColor Red
+    $tagRes = Invoke-GitChecked -RootPath $Root -GitArgs @('tag', ('v' + $Version))
+    if ($tagRes.Code -ne 0) {
+        Write-Host ('[FAIL] git tag failed: ' + $tagRes.Output.Trim()) -ForegroundColor Red
         exit 1
     }
     Write-Host 'tag: OK (not pushed)' -ForegroundColor Green
