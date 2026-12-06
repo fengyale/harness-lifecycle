@@ -110,7 +110,10 @@ function Get-TableCandidates {
         if (-not $cand) { continue }
         if ($cand -eq 'Column' -or $cand -eq '---') { continue }
         if ($cand -match '[<>]') { continue }
-        if ((Get-Score -Haystack $line -Terms $Terms) -gt 0 -and -not ($hits -contains $cand)) {
+        # A single shared word is noise: a simple CRUD requirement picked up
+        # unrelated skills (redis-cache, rule-engine, slow-sql) and tables. Require
+        # two matched terms; the index/table still gets a chance to be reviewed.
+        if ((Get-Score -Haystack $line -Terms $Terms) -ge 2 -and -not ($hits -contains $cand)) {
             [void]$hits.Add($cand)
         }
     }
@@ -125,7 +128,7 @@ function Get-InterfaceCandidates {
         $m = [regex]::Match($line, '^\s*[-*]\s+\*\*(GET|POST|PUT|DELETE|PATCH)\*\*\s+`([^`]+)`')
         if (-not $m.Success) { continue }
         if ($m.Groups[2].Value -match '[<>]') { continue }
-        if ((Get-Score -Haystack $line -Terms $Terms) -le 0) { continue }
+        if ((Get-Score -Haystack $line -Terms $Terms) -lt 2) { continue }
         $entry = ('{0} {1}' -f $m.Groups[1].Value, $m.Groups[2].Value)
         if (-not ($hits -contains $entry)) { [void]$hits.Add($entry) }
     }
@@ -185,7 +188,7 @@ function Invoke-Plan {
             $skillRows.Add([pscustomobject]@{ Category = $cells[0].Trim(); Name = $name; Score = $score })
         }
     }
-    $skillHits = @($skillRows.ToArray() | Where-Object { $_.Score -gt 0 } | Sort-Object @{ Expression = 'Score'; Descending = $true }, @{ Expression = 'Name' })
+    $skillHits = @($skillRows.ToArray() | Where-Object { $_.Score -ge 2 } | Sort-Object @{ Expression = 'Score'; Descending = $true }, @{ Expression = 'Name' })
     $matchedSkillNames = @($skillHits | ForEach-Object { $_.Name })
 
     # ------------------------------------------------- tables / interfaces
@@ -300,6 +303,9 @@ function Invoke-Plan {
     if ($matchedRows.Count -gt $shownRows.Count) {
         $lines.Add(('  ... {0} more matched skill(s) not shown; open .harness/skills/README.md' -f ($matchedRows.Count - $shownRows.Count)))
     }
+    if ($matchedRows.Count -eq 0 -and $skillRows.Count -gt 0) {
+        $lines.Add('  - no skill matched 2+ terms; open .harness/skills/README.md and pick by trigger')
+    }
     if ($skillRows.Count -eq 0) {
         $lines.Add('  - no .harness/skills/README.md index; fall back to .harness/rules/ and say so')
     }
@@ -355,6 +361,7 @@ function Invoke-PlanSelfTest {
     }
 
     $cnOrderExport = New-Cn @(0x8BA2, 0x5355, 0x5BFC, 0x51FA)
+    $cnOrder = New-Cn @(0x8BA2, 0x5355)
     $cnBatch = New-Cn @(0x6279, 0x91CF)
     $cnWhen = New-Cn @(0x65F6, 0x4F7F, 0x7528)
     $cnTableHeader = New-Cn @(0x6570, 0x636E, 0x6A21, 0x578B)
@@ -377,11 +384,14 @@ function Invoke-PlanSelfTest {
         for ($i = 1; $i -le 6; $i++) {
             $skillLines.Add(('| biz-dev | `skill-{0:D2}` | {1} {2} {3} |' -f $i, $cnOrderExport, $cnBatch, $cnWhen))
         }
+        # Shares one term only: must not match at the >=2 threshold.
+        $skillLines.Add(('| biz-dev | `med-review-skill` | {0} |' -f $cnOrder))
         [System.IO.File]::WriteAllText((Join-Path $h 'skills\README.md'), (($skillLines -join "`n") + "`n"), $utf8)
 
         $tableMd = ('# {0}' -f $cnTableHeader) + "`n" +
                    ('### `demo_order` ({0})' -f $cnOrderExport) + "`n" +
-                   ('### `other_table` (unrelated)') + "`n"
+                   ('### `other_table` (unrelated)') + "`n" +
+                   ('### `med_review_pre_tab` ({0})' -f $cnOrder) + "`n"
         [System.IO.File]::WriteAllText((Join-Path $h ('wiki\' + $cnTableHeader + '.md')), $tableMd, $utf8)
 
         $apiMd = ('# {0}' -f $cnApiHeader) + "`n" +
@@ -396,6 +406,8 @@ function Invoke-PlanSelfTest {
         Assert-Case 'plan matches the skill index' ($rep -match 'excel-import-export')
         Assert-Case 'plan matches the table' ($rep -match 'demo_order')
         Assert-Case 'plan matches the interface' ($rep -match '/api/order/export')
+        Assert-Case 'a single shared word does not match a skill' (-not ($rep -match 'med-review-skill'))
+        Assert-Case 'a single shared word does not match a table' (-not ($rep -match 'med_review_pre_tab'))
         Assert-Case 'plan lists the fixed gates' ($rep -match 'stage 1' -and $rep -match 'stage 10')
         Assert-Case 'plan shows the feature directory' ($rep -match 'order-export/summary\.md')
         Assert-Case 'plan without SQL adds no sql-review line' (-not ($rep -match '14-sql-review'))

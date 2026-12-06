@@ -89,12 +89,15 @@ function Invoke-SelfTest {
         $log = '.harness\metrics\skill-calls.jsonl'
         $full = Add-SkillCall -RootPath $tmp -Log $log -SkillName 'sql-review' -FeatureName 'demo'
         Add-SkillCall -RootPath $tmp -Log $log -SkillName 'sql-review' -FeatureName 'demo' | Out-Null
+        Add-SkillCall -RootPath $tmp -Log $log -SkillName 'coding-skill' -FeatureName '' | Out-Null
         $lines = @(Get-Content -LiteralPath $full -Encoding UTF8)
-        if ($lines.Count -ne 2) { Write-Host '[FAIL] selftest: expected 2 lines'; $fails++ }
+        if ($lines.Count -ne 3) { Write-Host '[FAIL] selftest: expected 3 lines'; $fails++ }
         $first = $lines[0] | ConvertFrom-Json
         if ($first.skill -ne 'sql-review' -or $first.feature -ne 'demo') {
             Write-Host '[FAIL] selftest: JSON fields wrong'; $fails++
         }
+        $wild = $lines[2] | ConvertFrom-Json
+        if ($wild.feature -ne '') { Write-Host '[FAIL] selftest: empty feature not preserved'; $fails++ }
         if (-not ($first.ts -match '^\d{4}-\d{2}-\d{2}T')) { Write-Host '[FAIL] selftest: ts wrong'; $fails++ }
         if ($fails -eq 0) { Write-Host '[OK] record-skill selftest passed' }
     } finally {
@@ -121,8 +124,11 @@ $log = Resolve-LogRel -Cfg $cfg -Override $LogRel
 $feat = $Feature
 if (-not $feat) { $feat = Get-CurrentFeature -RootPath $rootPath }
 if (-not $feat) {
-    Write-Host '[WARN] no -Feature and no harness-current-task pointer; recording feature=none' -ForegroundColor Yellow
-    $feat = 'none'
+    # An empty feature is treated as a wildcard by check-summary and stage-gate.
+    # Writing "none" made an early record (before harness-start) look unrecorded
+    # for every named feature.
+    Write-Host '[WARN] no -Feature and no harness-current-task pointer; recording without a feature (matches any feature)' -ForegroundColor Yellow
+    $feat = ''
 }
 
 try {

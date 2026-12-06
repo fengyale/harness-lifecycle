@@ -246,7 +246,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 | 需求 / 模块 / 门禁预判 | `scripts\harness-plan.ps1 -Requirement "..."` | `harness-start` 内部会跑；也可单独跑，只读 |
 | 改动之后 | `scripts\suggest-flow.ps1 [-Feature <名>]` | 按真实 diff 给 L0–L3，并预填 `flow:` / `touched_modules:`；默认按当前特性过滤，避免整仓未提交改动干扰 |
 | 阶段门 | `scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature <name>` | 编译 / 测试判据真跑 `AGENTS.md` 的命令；单阶段只用于中途复核 |
-| 严格工作区 | `scripts\stage-gate.ps1 -Stage 4/7 -StrictWorktree` | 把「未暂存 / 未跟踪改动」从 WARN 升为 FAIL；默认不开，CI / 发版收尾用 |
+| 严格工作区 | `scripts\stage-gate.ps1 -Stage 4/7 -StrictWorktree` | 把「未暂存 / 未跟踪的业务文件」从 WARN 升为 FAIL；`AGENTS.md` / `.harness/` / 平台目录不计入，`harnessTracked: false` 时 `scripts/` 也不计入；默认关，CI / 发版收尾用 |
 | 收尾 | `scripts\stage-gate.ps1 -All -Feature <name>` | 按顺序重算全部适用阶段；单跑某个 `-Stage` 不算收尾 |
 | 继续 / 中断恢复 | 再跑一次 `scripts\harness-start.ps1 -Feature <name>` | 只读摘要；默认只跑 Stage 1，`-ResumeFull` 才跑 `-All` |
 | 看指标 | `scripts\metrics.ps1` | 四个代理指标；无数据标 `n/a` / `unknown` |

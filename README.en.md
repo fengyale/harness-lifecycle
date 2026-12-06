@@ -245,7 +245,7 @@ Old `summary.md` files predate fields such as `lesson_id` / `sql_review` / `deli
 | Requirement / modules / gates | `scripts\harness-plan.ps1 -Requirement "..."` | runs inside `harness-start`; can also run alone, read-only |
 | After the change | `scripts\suggest-flow.ps1` | L0–L3 from the real diff, pre-fills `flow:` / `touched_modules:` |
 | Stage gate | `scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature <name>` | compile / test criteria really run the `AGENTS.md` commands; a single stage is for mid-task checks |
-| Strict worktree | `scripts\stage-gate.ps1 -Stage 4/7 -StrictWorktree` | turns the unstaged / untracked-change WARN into a FAIL; off by default, use in CI / release close-out |
+| Strict worktree | `scripts\stage-gate.ps1 -Stage 4/7 -StrictWorktree` | turns the unstaged / untracked business-file WARN into a FAIL; `AGENTS.md` / `.harness/` / platform dirs are ignored, and so is `scripts/` when `harnessTracked: false`; off by default, use in CI / release close-out |
 | Wrap-up | `scripts\stage-gate.ps1 -All -Feature <name>` | recomputes every applicable stage in order; a single `-Stage` is not a close-out |
 | Resume | run `scripts\harness-start.ps1 -Feature <name>` again | read-only summary; only Stage 1 by default, `-All` with `-ResumeFull` |
 | Metrics | `scripts\metrics.ps1` | four proxies; `n/a` / `unknown` when there is no data |

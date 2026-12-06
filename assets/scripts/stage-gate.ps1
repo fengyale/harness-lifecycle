@@ -251,8 +251,9 @@ function Get-LoadedSkillNamesFromText {
 
 # Read the record-skill JSONL and return the skills recorded for this feature.
 # A malformed line is skipped (never trusted as evidence). An entry with no
-# feature field counts; a literal feature=none does not match a named feature
-# (same as check-summary.ps1's cross-check).
+# feature field (or an empty one) counts for any feature; a literal feature=none
+# written by older versions does not match a named feature (same as
+# check-summary.ps1's cross-check).
 function Get-RecordedSkillNames {
     param([string]$LogPath, [string]$FeatureName)
     $out = New-Object System.Collections.Generic.List[string]
@@ -607,6 +608,23 @@ function Get-GitUtf8Output {
 # dirty the check warns and asks for `git add` as well. With a clean tree the
 # historical record is the only evidence, and a missing record is a WARN (not
 # FAIL): a new task legitimately has nothing to scan yet.
+# -StrictWorktree is about business changes. A project with harnessTracked:false
+# keeps AGENTS.md / scripts / .harness untracked on purpose, and .harness/metrics
+# churns on every scan; counting those made strict mode red for unrelated files.
+function Test-HarnessOwnedPath {
+    param([string]$Rel, [bool]$HarnessTracked = $true)
+    if (-not $Rel) { return $false }
+    $p = $Rel.Replace('\', '/').ToLowerInvariant()
+    if ($p -eq 'agents.md') { return $true }
+    foreach ($d in @('.harness/', '.trae/', '.claude/', '.agents/', '.codebuddy/')) {
+        if ($p.StartsWith($d)) { return $true }
+    }
+    # scripts/ is harness-owned only when the project declared a local harness;
+    # in a tracked project a business script there must still be scanned.
+    if (-not $HarnessTracked -and $p.StartsWith('scripts/')) { return $true }
+    return $false
+}
+
 function Invoke-IncrementalRedLineScan {
     param([string]$ProjectRoot, [switch]$Strict)
     $scanner = Join-Path $ProjectRoot 'scripts\red-line-scan.ps1'
@@ -617,8 +635,20 @@ function Invoke-IncrementalRedLineScan {
     # there is also nothing to scan. Treat it as "no uncommitted changes".
     $inside = (Get-GitUtf8Output -ProjectRoot $ProjectRoot -GitArgs @('rev-parse', '--is-inside-work-tree')).Text.Trim()
     if ($inside -ne 'true') { return @{ Ok=$null } }
-    $stagedText = (Get-GitUtf8Output -ProjectRoot $ProjectRoot -GitArgs @('diff', '--cached', '--name-only', '--diff-filter=ACMR')).Text
-    $unstagedText = (Get-GitUtf8Output -ProjectRoot $ProjectRoot -GitArgs @('diff', '--name-only', '--diff-filter=ACMR')).Text
+    # A local harness (harnessTracked:false) declares scripts/ as its own; a
+    # tracked project keeps scripts/ in the business set.
+    $harnessTracked = $true
+    $reqPath = Join-Path $ProjectRoot 'scripts\harness-required.json'
+    if (Test-Path -LiteralPath $reqPath) {
+        try {
+            $req = (Get-Content -LiteralPath $reqPath -Raw -Encoding UTF8) | ConvertFrom-Json
+            if ($req.PSObject.Properties['harnessTracked'] -and $req.harnessTracked -eq $false) { $harnessTracked = $false }
+        } catch { }
+    }
+    # core.quotePath=false keeps non-ASCII paths plain; the quoted form starts
+    # with a quote and breaks the prefix filter (Chinese feature directories).
+    $stagedText = (Get-GitUtf8Output -ProjectRoot $ProjectRoot -GitArgs @('-c', 'core.quotePath=false', 'diff', '--cached', '--name-only', '--diff-filter=ACMR')).Text
+    $unstagedText = (Get-GitUtf8Output -ProjectRoot $ProjectRoot -GitArgs @('-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=ACMR')).Text
     $staged = @($stagedText -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     $unstaged = @($unstagedText -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     # Strict mode means "the whole worktree is covered". git diff omits untracked
@@ -626,10 +656,16 @@ function Invoke-IncrementalRedLineScan {
     # path keeps its old WARN-only shape.
     $untracked = @()
     if ($Strict) {
-        $untrackedText = (Get-GitUtf8Output -ProjectRoot $ProjectRoot -GitArgs @('ls-files', '--others', '--exclude-standard')).Text
+        $untrackedText = (Get-GitUtf8Output -ProjectRoot $ProjectRoot -GitArgs @('-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard')).Text
         $untracked = @($untrackedText -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     }
-    $gap = @(@($unstaged) + @($untracked) | Where-Object { $_ } | Select-Object -Unique)
+    # Default keeps the old shape (unstaged tracked files only). Strict widens to
+    # untracked business files but ignores harness-owned paths, so a local
+    # harness (harnessTracked:false) does not make the switch permanently red.
+    $gap = @($unstaged)
+    if ($Strict) {
+        $gap = @((@($unstaged) + @($untracked)) | Where-Object { $_ -and -not (Test-HarnessOwnedPath -Rel $_ -HarnessTracked $harnessTracked) } | Select-Object -Unique)
+    }
     if ($staged.Count -eq 0 -and $gap.Count -eq 0) { return @{ Ok=$null } }
     # Strict FAIL text is a task book: what was not scanned, the exact files, and
     # the command to re-run after git add.

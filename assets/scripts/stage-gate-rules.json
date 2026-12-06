@@ -38,7 +38,7 @@
 
   "commandSkipExact": ["none", "N/A", "无", "—", "-"],
 
-  "_noTestsPatterns说明": "测试命令 exit 0 但输出命中这些正则时，视为「0 用例执行」：阶段 5/7 输出 WARN 而不是 PASS。正则写在 JSON 里，避免 PS 5.1 的 .ps1 编码限制；每条都带边界，防止把 10 tests completed 当成 0 tests。覆盖 Maven/Gradle、Jest/Vitest、pytest、Go、Mocha、RSpec 的零用例措辞；非 JVM 没有统一的报告目录，靠输出标记判定。",
+  "_noTestsPatterns说明": "测试命令 exit 0 但输出命中这些正则时，视为「0 用例执行」：阶段 5/7 输出 WARN 而不是 PASS。正则写在 JSON 里，避免 PS 5.1 的 .ps1 编码限制；每条都带边界，防止把 10 tests completed 当成 0 tests。覆盖 Maven/Gradle、Jest/Vitest、pytest、Go、Mocha、RSpec 与常见自定义 runner 的零用例措辞；非 JVM 没有统一的报告目录，靠输出标记判定。",
   "noTestsPatterns": [
     "(?i)\\bTests run:\\s*0\\b",
     "(?i)\\bNo tests to run\\b",
@@ -50,7 +50,9 @@
     "(?i)\\bTests:\\s+0 total\\b",
     "(?i)\\[no test files\\]",
     "(?i)\\b0 passing\\b",
-    "(?i)\\b0 examples\\b"
+    "(?i)\\b0 examples\\b",
+    "(?i)\\b0 specs\\b",
+    "(?i)\\bRan 0 tests\\b"
   ],
 
   "_testEvidence说明": "Maven/Gradle 的测试命令在 -q 下不打印用例数。输出没有零用例标记时，若命令属于 JVM 测试，则检查本次运行是否写出测试报告；没有报告按 no-tests 处理（只 WARN，不改 exit code）。报告目录只覆盖常见扁平布局，自定义目录未命中时也只会多一条 WARN。",

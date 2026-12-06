@@ -244,6 +244,18 @@ $out = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '5
 if (($out -match '\[PASS\].*tests-green') -and ($out -notmatch 'no test ran')) {
     Write-Host 'ok: a mixed Go run with one test-bearing package is not zero'
 } else { Write-Host 'BAD: a mixed Go run was flagged as zero' -ForegroundColor Red; $fail++ }
+$specZero = $fixed2.Replace('| 跑全部测试 | `exit 0` |', "| 跑全部测试 | ``Write-Output '0 specs, 0 failures'`` |")
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", $specZero, (New-Object System.Text.UTF8Encoding($true)))
+$out = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '5'; Feature = 'demo' } | Out-String
+if (($out -match '\[WARN\].*tests-green') -and ($out -match 'no test ran')) {
+    Write-Host 'ok: 0 specs is a WARN'
+} else { Write-Host 'BAD: 0 specs was not a WARN' -ForegroundColor Red; $fail++ }
+$specReal = $fixed2.Replace('| 跑全部测试 | `exit 0` |', "| 跑全部测试 | ``Write-Output '10 specs, 0 failures'`` |")
+[System.IO.File]::WriteAllText("$proj\AGENTS.md", $specReal, (New-Object System.Text.UTF8Encoding($true)))
+$out = Invoke-Harness "$proj\scripts\stage-gate.ps1" @{ Root = $proj; Stage = '5'; Feature = 'demo' } | Out-String
+if (($out -match '\[PASS\].*tests-green') -and ($out -notmatch 'no test ran')) {
+    Write-Host 'ok: 10 specs is not flagged as zero'
+} else { Write-Host 'BAD: 10 specs was flagged as zero' -ForegroundColor Red; $fail++ }
 
 # A JVM test command prints no count under -q. With no report written by this
 # run, the gate must still say the tests were not proven to run.
@@ -1458,10 +1470,15 @@ if (($s4c -match '\[WARN\]\s+red-lines') -and ($s4c -match 'unstaged') -and ($s4
 }
 # The same state must block when the caller asks for a strict worktree (CI /
 # release close-out). Default stays WARN: an unstaged edit is normal mid-task.
+# The unstaged half must be a BUSINESS file: harness-owned AGENTS.md is ignored
+# by strict mode by design.
 Step 'stage 4 fails on unstaged changes with -StrictWorktree'
+Set-Content -LiteralPath "$rlGate\Business.java" -Value 'public class Business { }' -Encoding ASCII
+git -C $rlGate add Business.java
+Add-Content -LiteralPath "$rlGate\Business.java" -Value '// unstaged edit' -Encoding ASCII
 $s4s = Invoke-Harness "$rlGate\scripts\stage-gate.ps1" @{ Root = $rlGate; Stage = '4'; StrictWorktree = $true } | Out-String -Width 4096
 Expect 'stage 4 blocks on unstaged changes under -StrictWorktree' $LASTEXITCODE 1
-if (($s4s -match '\[FAIL\]\s+red-lines') -and ($s4s -match 'AGENTS\.md') -and ($s4s -match 'rerun:')) {
+if (($s4s -match '\[FAIL\]\s+red-lines') -and ($s4s -match 'Business\.java') -and ($s4s -match 'rerun:')) {
     Write-Host 'ok: -StrictWorktree turns the unstaged WARN into a task-book FAIL'
 } else {
     Write-Host 'BAD: -StrictWorktree did not block on unstaged changes' -ForegroundColor Red; $fail++
@@ -1469,7 +1486,9 @@ if (($s4s -match '\[FAIL\]\s+red-lines') -and ($s4s -match 'AGENTS\.md') -and ($
 git -C $rlGate checkout -- AGENTS.md
 git -C $rlGate checkout -- .harness/metrics/gate.jsonl
 git -C $rlGate reset -q HEAD -- Clean.java
+git -C $rlGate reset -q HEAD -- Business.java
 Remove-Item -LiteralPath "$rlGate\Clean.java" -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$rlGate\Business.java" -Force -ErrorAction SilentlyContinue
 # Only untracked, nothing staged: git diff omits untracked files, so strict mode
 # must collect them itself or the "whole worktree" promise is empty.
 Step 'stage 4 -StrictWorktree blocks on an untracked file'
@@ -1482,6 +1501,41 @@ if (($s4u -match '\[FAIL\]\s+red-lines') -and ($s4u -match 'OnlyUntracked\.java'
     Write-Host 'BAD: -StrictWorktree did not block on an untracked file' -ForegroundColor Red; $fail++
 }
 Remove-Item -LiteralPath "$rlGate\OnlyUntracked.java" -Force
+
+# A local harness (harnessTracked:false) keeps AGENTS.md / scripts / .harness
+# untracked on purpose. Strict mode must ignore those, or the switch is always red.
+Step 'stage 4 -StrictWorktree ignores harness-owned untracked paths'
+$localProj = Join-Path $TestRoot 'strict-local'
+New-Item -ItemType Directory -Force -Path $localProj | Out-Null
+Copy-Item "$pkg\assets\scripts" "$localProj\scripts" -Recurse
+git -C $localProj init -q
+git -C $localProj config user.email t@t.t
+git -C $localProj config user.name t
+Set-Content -LiteralPath "$localProj\README.md" -Value '# demo' -Encoding ASCII
+git -C $localProj add README.md
+git -C $localProj commit -q -m base
+# This fixture models harnessTracked:false: the harness keeps its own files out
+# of git, so scripts/ is a harness path and must not trip strict mode.
+$reqPath = "$localProj\scripts\harness-required.json"
+$reqText = [System.IO.File]::ReadAllText($reqPath, [System.Text.Encoding]::UTF8)
+$reqText = $reqText -replace '"harnessTracked"\s*:\s*true', '"harnessTracked": false'
+[System.IO.File]::WriteAllText($reqPath, $reqText, (New-Object System.Text.UTF8Encoding($false)))
+Set-Content -LiteralPath "$localProj\AGENTS.md" -Value '# demo' -Encoding ASCII
+New-Item -ItemType Directory -Force -Path "$localProj\.harness\metrics" | Out-Null
+Add-Content -LiteralPath "$localProj\.harness\metrics\gate.jsonl" -Value '{"event":"scan","ts":"2026-01-01T00:00:00Z","blocked":0,"files":1,"hunks":1}' -Encoding UTF8
+# Non-ASCII paths must stay plain: git's quoted form starts with a quote and
+# breaks the harness-path filter.
+New-Item -ItemType Directory -Force -Path "$localProj\.harness\changes\中文特性" | Out-Null
+[System.IO.File]::WriteAllText("$localProj\.harness\changes\中文特性\summary.md", "# demo`n", (New-Object System.Text.UTF8Encoding($false)))
+$s4l = Invoke-Harness "$localProj\scripts\stage-gate.ps1" @{ Root = $localProj; Stage = '4'; StrictWorktree = $true } | Out-String -Width 4096
+if (($s4l -notmatch '\[FAIL\]\s+red-lines') -and ($s4l -notmatch 'AGENTS\.md')) {
+    Write-Host 'ok: harness-owned untracked paths do not trip -StrictWorktree'
+} else { Write-Host 'BAD: harness-owned paths made -StrictWorktree red' -ForegroundColor Red; $fail++ }
+Set-Content -LiteralPath "$localProj\Business.java" -Value 'public class Business { }' -Encoding ASCII
+$s4lb = Invoke-Harness "$localProj\scripts\stage-gate.ps1" @{ Root = $localProj; Stage = '4'; StrictWorktree = $true } | Out-String -Width 4096
+if (($s4lb -match '\[FAIL\]\s+red-lines') -and ($s4lb -match 'Business\.java') -and ($s4lb -notmatch 'AGENTS\.md')) {
+    Write-Host 'ok: only the untracked business file is named'
+} else { Write-Host 'BAD: strict mode named harness files or missed the business file' -ForegroundColor Red; $fail++ }
 
 Step 'stage 4 downgrades a missing scan record when nothing is uncommitted'
 Rename-Item -LiteralPath "$rlGate\.harness\metrics\gate.jsonl" -NewName 'gate.jsonl.bak'

@@ -842,7 +842,7 @@
                 <tr><td class="nowrap">需求 / 模块预判</td><td><code>scripts\harness-plan.ps1 -Requirement "…"</code></td><td>模块卡、必上技能、预计门禁、涉及表 / 接口（只读）</td></tr>
                 <tr><td class="nowrap">改动之后</td><td><code>scripts\suggest-flow.ps1</code></td><td>L0–L3 建议 + 预填 <code>flow</code> / <code>touched_modules</code>（只读）</td></tr>
                 <tr><td class="nowrap">阶段门</td><td><code>scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature &lt;name&gt;</code></td><td>编译 / 测试真跑；单阶段只用于中途复核</td></tr>
-                <tr><td class="nowrap">严格工作区</td><td><code>scripts\stage-gate.ps1 -Stage 4/7 -StrictWorktree</code></td><td>未暂存 / 未跟踪改动从 WARN 升为 FAIL；默认关，CI / 发版收尾用</td></tr>
+                <tr><td class="nowrap">严格工作区</td><td><code>scripts\stage-gate.ps1 -Stage 4/7 -StrictWorktree</code></td><td>未暂存 / 未跟踪的业务文件从 WARN 升为 FAIL；<code>AGENTS.md</code> / <code>.harness/</code> / 平台目录不计入，<code>harnessTracked: false</code> 时 <code>scripts/</code> 也不计入；默认关，CI / 发版收尾用</td></tr>
                 <tr><td class="nowrap">收尾</td><td><code>scripts\stage-gate.ps1 -All -Feature &lt;name&gt;</code></td><td>按顺序重算全部适用阶段；单跑某个 <code>-Stage</code> 不算收尾</td></tr>
                 <tr><td class="nowrap">继续 / 中断恢复</td><td>再跑 <code>scripts\harness-start.ps1 -Feature &lt;name&gt;</code></td><td>只读摘要；默认只跑 Stage 1，<code>-ResumeFull</code> 才跑 <code>-All</code></td></tr>
                 <tr><td class="nowrap">看指标</td><td><code>scripts\metrics.ps1</code></td><td>四指标 + corrections / 技能加载 / lessons；无数据标 <code>n/a</code> / <code>unknown</code></td></tr>
