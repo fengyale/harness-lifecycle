@@ -6,7 +6,7 @@
 >
 > **Recorded 2026-10-29 (v1.18.0).** Every state below — especially section 6,
 > "What is not done yet" — is the state **at that time** and is not rewritten as
-> later progress lands. The package itself is now v1.38.5; see
+> later progress lands. The package itself is now v1.38.6; see
 > [VERSION](../VERSION) for what changed since.
 >
 > **December 2026 regression pass (fixes within the same version)**: diff-mode guards in the red-line scanner (`-U0` / `--cached` misuse fails with the correct command), stage 4/7 self-scanning the staged increment, `audit-order` three-state detection with a `harnessTracked` opt-out, a resume view that runs only Stage 1 by default (`-ResumeFull` for `-All`), content hashes in `verify-grounding`, and baseline hashes recorded by the upgrader.

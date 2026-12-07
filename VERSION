@@ -1,7 +1,14 @@
-HARNESS-LIFECYCLE VERSION 1.38.5
+HARNESS-LIFECYCLE VERSION 1.38.6
 
 changelog
 ---------
+1.38.6  (触发词节纳入结构校验：缺节 WARN，可升 FAIL)
+- verify-harness：新增 module-triggers 检查，模块卡缺「触发词」节或节内没有可用词时报 WARN；moduleTriggerStrict: true 时升 FAIL
+- 触发词节名沿用 moduleTriggerSections 配置，不写死中文节名；存量项目升级后默认只 WARN
+- harness-required 新增 moduleTriggerStrict（默认 false，迁移默认）
+- 模块卡模板与 modules README 补充分隔符说明：逗号 / 顿号 / 分号或一行一个，不要用斜杠或空格把多个词挤在一行
+- regression 增加缺节、空节 WARN 与 strict FAIL 的回归用例
+
 1.38.5  (模块匹配改为结构化触发词：预填只写 top 1)
 - harness-plan：模块卡新增可选「触发词」节，匹配只读触发词 + 模块名 + 关键入口标识符；长卡与中文 bigram 噪声不再占优
 - 没有「触发词」节的旧卡自动回退整卡匹配，plan 输出提示补节；升级不重写项目模块卡
