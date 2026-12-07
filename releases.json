@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.38.5",
+    "title": "(模块匹配改为结构化触发词：预填只写 top 1)",
+    "body": [
+      "- harness-plan：模块卡新增可选「触发词」节，匹配只读触发词 + 模块名 + 关键入口标识符；长卡与中文 bigram 噪声不再占优",
+      "- 没有「触发词」节的旧卡自动回退整卡匹配，plan 输出提示补节；升级不重写项目模块卡",
+      "- harness-start：预填改为 top 1；第二个模块仅在其触发词也命中需求时写入，其余列候选等 -Modules 确认",
+      "- harness-required：新增 moduleTriggerSections / moduleEntrySections 并纳入升级合并；模块卡模板与 modules README 增加说明",
+      "- README / usage-and-mechanism / overview 同步模块匹配与预填口径"
+    ]
+  },
+  {
     "version": "1.38.3",
     "title": "(模块匹配降噪：通用 CRUD 词不再挤占模块预填)",
     "body": [

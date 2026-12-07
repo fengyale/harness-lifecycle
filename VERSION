@@ -1,7 +1,14 @@
-HARNESS-LIFECYCLE VERSION 1.38.3
+HARNESS-LIFECYCLE VERSION 1.38.5
 
 changelog
 ---------
+1.38.5  (模块匹配改为结构化触发词：预填只写 top 1)
+- harness-plan：模块卡新增可选「触发词」节，匹配只读触发词 + 模块名 + 关键入口标识符；长卡与中文 bigram 噪声不再占优
+- 没有「触发词」节的旧卡自动回退整卡匹配，plan 输出提示补节；升级不重写项目模块卡
+- harness-start：预填改为 top 1；第二个模块仅在其触发词也命中需求时写入，其余列候选等 -Modules 确认
+- harness-required：新增 moduleTriggerSections / moduleEntrySections 并纳入升级合并；模块卡模板与 modules README 增加说明
+- README / usage-and-mechanism / overview 同步模块匹配与预填口径
+
 1.38.3  (模块匹配降噪：通用 CRUD 词不再挤占模块预填)
 - harness-plan：模块卡匹配改用模块专用停用词，查询/导出/新增/编辑/删除/显示/列表/详情/页面/管理/操作/记录 等通用词不计分
 - 模块卡阈值从 score>0 收紧为至少 2 个专有词命中，避免长卡片只靠「查询 / 管理」误配；top 5 展示与 top 2 预填保留
