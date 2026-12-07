@@ -1,7 +1,14 @@
-HARNESS-LIFECYCLE VERSION 1.38.2
+HARNESS-LIFECYCLE VERSION 1.38.3
 
 changelog
 ---------
+1.38.3  (模块匹配降噪：通用 CRUD 词不再挤占模块预填)
+- harness-plan：模块卡匹配改用模块专用停用词，查询/导出/新增/编辑/删除/显示/列表/详情/页面/管理/操作/记录 等通用词不计分
+- 模块卡阈值从 score>0 收紧为至少 2 个专有词命中，避免长卡片只靠「查询 / 管理」误配；top 5 展示与 top 2 预填保留
+- 通用词不足以定位模块时输出「未匹配，需人工确认」与可选卡片，仍可用 -Modules 显式覆盖
+- harness-plan 自测新增 common / cost-control-basic / sync-data-task 三张卡的回归用例
+- README、usage-and-mechanism、overview 同步模块匹配口径
+
 1.38.2  (严格工作区与计划降噪收口：harness 路径豁免、中文路径、技能日志通配)
 - 严格工作区：-StrictWorktree 排除 harness 自身路径（AGENTS.md / .harness/ / 平台目录；harnessTracked:false 时 scripts/ 也不计入），并修复中文路径被 git 转义后漏过滤的问题；默认 WARN 行为不变
 - harness-plan：技能 / 表 / 接口要求至少 2 个词命中，简单 CRUD 不再带出 redis-cache / rule-engine / slow-sql 和无关表；无命中时提示去查技能索引
