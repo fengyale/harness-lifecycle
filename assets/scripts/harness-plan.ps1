@@ -76,6 +76,18 @@ $CnModuleNoise = @(
     (-join ([char]0x662F, [char]0x5426))    # whether
 )
 
+# The structured-match section names are project data: a project may rename
+# them in scripts/harness-required.json. These built-in defaults are the
+# package vocabulary and are built from code points so this file stays ASCII.
+$DefaultTriggerSections = @(
+    (-join ([char]0x89E6, [char]0x53D1, [char]0x8BCD)),   # trigger words
+    'Triggers'
+)
+$DefaultEntrySections = @(
+    (-join ([char]0x5173, [char]0x952E, [char]0x5165, [char]0x53E3)),   # key entries
+    'Key entries'
+)
+
 function New-Cn {
     param([int[]]$Codes)
     $s = ''
@@ -123,6 +135,77 @@ function Get-Score {
         if ($h.Contains($t.ToLower())) { $score++ }
     }
     return $score
+}
+
+# A card may declare the words that identify its domain. Matching then reads only
+# that declaration (plus the module name and key-entry identifiers), so a long
+# card no longer wins just because it contains more 2-gram overlaps.
+function Get-MarkedSection {
+    param([string]$Text, [string[]]$Names)
+    foreach ($n in @($Names)) {
+        if (-not $n) { continue }
+        $rx = '(?ms)^#{1,6}[ \t]*' + [regex]::Escape([string]$n) + '[^\r\n]*\r?\n(.*?)(?=^#{1,6}[ \t]*|\z)'
+        $m = [regex]::Match($Text, $rx)
+        if ($m.Success) { return $m.Groups[1].Value }
+    }
+    return ''
+}
+
+function Add-EntryToken {
+    param([string]$Token, $Out, $Seen)
+    $t = $Token.Trim().Trim('"', "'", '`')
+    if ($t.Length -lt 3) { return }
+    if ($t.Contains('<') -or $t.Contains('>')) { return }
+    $leaf = $t -replace '^.*[\\/]', ''
+    $leaf = $leaf -replace '\.[A-Za-z0-9]+$', ''
+    foreach ($cand in @($t, $leaf)) {
+        if ($cand.Length -lt 3) { continue }
+        $k = $cand.ToLower()
+        if ($StopWords -contains $k) { continue }
+        if ($Seen.Add($k)) { $Out.Add($k) }
+    }
+}
+
+function Get-TriggerWords {
+    param([string]$SectionText)
+    $out = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]'
+    $cjkSep = -join ([char]0xFF0C, [char]0x3001, [char]0xFF1B)
+    $splitRx = '[,;' + $cjkSep + ']'
+    $trimSet = (-join @([char]0x3002, [char]0xFF1A, [char]0xFF0C, '"', "'", '`', '.', ':', '*'))
+    foreach ($line in @($SectionText -split "`r?`n")) {
+        $s = $line.Trim()
+        if ($s -eq '') { continue }
+        if ($s.StartsWith('<!--') -or $s.StartsWith('>') -or $s.StartsWith('|') -or $s.StartsWith('```')) { continue }
+        $s = $s -replace '^[-*+]\s+', ''
+        $s = $s -replace '<!--.*?-->', ''
+        $s = $s.Replace('`', '').Trim()
+        if ($s -eq '') { continue }
+        $parts = if ($s -match $splitRx) { @($s -split $splitRx) } else { @($s) }
+        foreach ($p in $parts) {
+            $t = $p.Trim($trimSet.ToCharArray())
+            if ($t.Length -lt 2) { continue }
+            if ($t.Contains('<') -or $t.Contains('>')) { continue }
+            if ($t.ToLower() -match '^(todo|tbd|na|none)$') { continue }
+            if ($CnModuleNoise -contains $t -or $CnStop -contains $t) { continue }
+            $key = $t.ToLower()
+            if ($seen.Add($key)) { $out.Add($key) }
+        }
+    }
+    return $out.ToArray()
+}
+
+function Get-EntryTokens {
+    param([string]$SectionText)
+    $out = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($m in [regex]::Matches($SectionText, '`([^`\r\n]+)`')) {
+        Add-EntryToken -Token $m.Groups[1].Value -Out $out -Seen $seen
+    }
+    foreach ($m in [regex]::Matches($SectionText, '[A-Za-z_][A-Za-z0-9_.\-]{2,}')) {
+        Add-EntryToken -Token $m.Value -Out $out -Seen $seen
+    }
+    return $out.ToArray()
 }
 
 function Get-TableCandidates {
@@ -175,7 +258,27 @@ function Invoke-Plan {
     $cnNoMatch = New-Cn @(0x672A, 0x5339, 0x914D, 0xFF0C, 0x9700, 0x4EBA, 0x5DE5, 0x786E, 0x8BA4)
 
     # ---------------------------------------------------------- module cards
+    # Section names come from the project config; the built-in defaults keep an
+    # old project working without the new keys.
+    $triggerSections = @($DefaultTriggerSections)
+    $entrySections = @($DefaultEntrySections)
+    $requiredPath = Join-Path (Join-Path $RootPath 'scripts') 'harness-required.json'
+    if (-not (Test-Path -LiteralPath $requiredPath)) { $requiredPath = Join-Path $PSScriptRoot 'harness-required.json' }
+    if (Test-Path -LiteralPath $requiredPath) {
+        try {
+            $cfg = (Read-Utf8Text $requiredPath) | ConvertFrom-Json
+            if (($cfg.PSObject.Properties.Name -contains 'moduleTriggerSections') -and @($cfg.moduleTriggerSections).Count -gt 0) {
+                $triggerSections = @($cfg.moduleTriggerSections)
+            }
+            if (($cfg.PSObject.Properties.Name -contains 'moduleEntrySections') -and @($cfg.moduleEntrySections).Count -gt 0) {
+                $entrySections = @($cfg.moduleEntrySections)
+            }
+        } catch { }
+    }
+
     $cardRows = New-Object System.Collections.Generic.List[object]
+    $noTriggerCards = New-Object System.Collections.Generic.List[string]
+    $reqLower = $Text.ToLower()
     $modulesDir = Join-Path $RootPath '.harness\modules'
     if (Test-Path -LiteralPath $modulesDir) {
         foreach ($f in @(Get-ChildItem -LiteralPath $modulesDir -Filter '*.md' -File -Force -ErrorAction SilentlyContinue)) {
@@ -185,16 +288,33 @@ function Invoke-Plan {
             $title = ''
             $tm = [regex]::Match($cardText, '(?m)^#\s+(.+)$')
             if ($tm.Success) { $title = $tm.Groups[1].Value.Trim() }
-            # Filter the generic CRUD / UI words: a long card that only shares
-            # "query / export / add / show / manage" is not a match, and letting
-            # it through used to push the real card out of the top two pre-fills.
-            $score = Get-Score -Haystack ($base + ' ' + $title + ' ' + $cardText) -Terms $terms -Ignore $CnModuleNoise
-            $cardRows.Add([pscustomobject]@{ Name = $base; File = $f.Name; Title = $title; Score = $score })
+            $triggers = @(Get-TriggerWords -SectionText (Get-MarkedSection -Text $cardText -Names $triggerSections))
+            if ($triggers.Count -gt 0) {
+                # Structured match: only the declared trigger words, the module
+                # name and the key-entry identifiers count. This removes the
+                # long-card advantage and the 2-gram noise.
+                $entries = @(Get-EntryTokens -SectionText (Get-MarkedSection -Text $cardText -Names $entrySections))
+                $triggerHits = @($triggers | Where-Object { $reqLower.Contains($_) }).Count
+                $entryHits = @($entries | Where-Object { $reqLower.Contains($_) }).Count
+                $nameHit = if ($reqLower.Contains($base.ToLower())) { 2 } else { 0 }
+                $score = ($triggerHits * 2) + $entryHits + $nameHit
+                $cardRows.Add([pscustomobject]@{ Name = $base; File = $f.Name; Title = $title; Score = $score; Structured = $true })
+            } else {
+                # Legacy card: keep the old whole-card score so an upgrade does
+                # not make existing module cards unusable.
+                $score = Get-Score -Haystack ($base + ' ' + $title + ' ' + $cardText) -Terms $terms -Ignore $CnModuleNoise
+                $cardRows.Add([pscustomobject]@{ Name = $base; File = $f.Name; Title = $title; Score = $score; Structured = $false })
+                [void]$noTriggerCards.Add($base)
+            }
         }
     }
+    # Structured hits always rank above legacy whole-card hits; otherwise a long
+    # card with many 2-gram overlaps would still lead the list.
     # .ToArray() first: PS 5.1 throws "Argument types do not match" when @() is
     # applied directly to a List[object].
-    $cardHits = @($cardRows.ToArray() | Where-Object { $_.Score -ge 2 } | Sort-Object @{ Expression = 'Score'; Descending = $true }, @{ Expression = 'Name' })
+    $cardHits = @($cardRows.ToArray() | Where-Object {
+            if ($_.Structured) { $_.Score -gt 0 } else { $_.Score -ge 2 }
+        } | Sort-Object @{ Expression = 'Structured'; Descending = $true }, @{ Expression = 'Score'; Descending = $true }, @{ Expression = 'Name' })
     $allCards = @($cardRows.ToArray() | ForEach-Object { $_.Name } | Sort-Object)
 
     # -------------------------------------------------------------- skills
@@ -300,7 +420,8 @@ function Invoke-Plan {
         # index. The full list stays in the returned object.
         $shownCards = @($cardHits | Select-Object -First 5)
         foreach ($c in $shownCards) {
-            $lines.Add(('  - {0}  (score {1})  [.harness/modules/{2}]' -f $c.Name, $c.Score, $c.File))
+            $marker = if ($c.Structured) { ', trigger' } else { '' }
+            $lines.Add(('  - {0}  (score {1}{2})  [.harness/modules/{3}]' -f $c.Name, $c.Score, $marker, $c.File))
         }
         if ($cardHits.Count -gt $shownCards.Count) {
             $lines.Add(('  ... {0} more module candidate(s) not shown; see .harness/modules/README.md' -f ($cardHits.Count - $shownCards.Count)))
@@ -310,6 +431,11 @@ function Invoke-Plan {
         $lines.Add(('  - available cards: {0}' -f ($allCards -join ', ')))
     } else {
         $lines.Add('  - no .harness/modules cards found; generate the 3-5 highest-frequency modules first')
+    }
+    if ($noTriggerCards.Count -gt 0) {
+        $shownNo = @($noTriggerCards | Select-Object -First 5)
+        $lines.Add(('  note: {0} module card(s) have no usable {1} section; whole-card matching used: {2}' -f $noTriggerCards.Count, $triggerSections[0], ($shownNo -join ', ')))
+        if ($noTriggerCards.Count -gt $shownNo.Count) { $lines.Add('  ... and more; add the section to the remaining cards') }
     }
     $lines.Add('')
 
@@ -371,6 +497,7 @@ function Invoke-Plan {
         Terms = $terms
         ModuleHits = @($cardHits | ForEach-Object { $_.Name })
         AvailableCards = $allCards
+        NoTriggerCards = @($noTriggerCards)
         SkillHits = $matchedSkillNames
         Tables = $tables
         Interfaces = $interfaces
@@ -494,6 +621,48 @@ function Invoke-PlanSelfTest {
         Assert-Case 'the domain word still matches its module card' ((@($planDrift.ModuleHits).Count -eq 1) -and ($planDrift.ModuleHits -contains 'common'))
         $planGeneric = Invoke-Plan -RootPath $drift -Text $cnQuery -FeatureName ''
         Assert-Case 'a single generic CRUD word matches no module' (@($planGeneric.ModuleHits).Count -eq 0)
+
+        # Structured matching: a card that declares trigger words beats a much
+        # longer legacy card that only shares 2-gram fragments. This is the
+        # regression for "the longest card wins" on a page-level requirement.
+        $secTrigger = New-Cn @(0x89E6, 0x53D1, 0x8BCD)
+        $secEntry = New-Cn @(0x5173, 0x952E, 0x5165, 0x53E3)
+        $cnZiDian = New-Cn @(0x5B57, 0x5178)
+        $cnStructReq = New-Cn @(0x5B57, 0x5178, 0x7BA1, 0x7406, 0x9875, 0x9762, 0x65B0, 0x589E, 0x663E, 0x793A,
+            0x521B, 0x5EFA, 0x65F6, 0x95F4, 0x8303, 0x56F4, 0x67E5, 0x8BE2, 0x6761, 0x4EF6,
+            0x5BFC, 0x51FA, 0x5185, 0x5BB9, 0x5305, 0x542B, 0x521B, 0x5EFA, 0x65F6, 0x95F4, 0x5B57, 0x6BB5)
+        $struct = Join-Path $tmp 'struct'
+        $structModules = Join-Path (Join-Path $struct '.harness') 'modules'
+        New-Item -ItemType Directory -Force -Path $structModules | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $structModules 'dict-page.md'), (@(
+            '# dict page',
+            ('## ' + $secTrigger),
+            '- ' + $cnZiDian,
+            '- SYS_DICTIONARY',
+            ('## ' + $secEntry),
+            '| class / file | role |',
+            '| --- | --- |',
+            '| `DictVo` | dictionary entity |'
+        ) -join "`n"), $utf8)
+        [System.IO.File]::WriteAllText((Join-Path $structModules 'long-generic.md'), (@(
+            '# data sync task',
+            '## responsibility',
+            (New-Cn @(0x521B, 0x5EFA, 0x65F6, 0x95F4, 0x8303, 0x56F4, 0x67E5, 0x8BE2, 0x6761, 0x4EF6,
+                0x5185, 0x5BB9, 0x5B57, 0x6BB5, 0x5BFC, 0x51FA, 0x65B0, 0x589E, 0x663E, 0x793A, 0x7BA1, 0x7406))
+        ) -join "`n"), $utf8)
+        [System.IO.File]::WriteAllText((Join-Path $structModules 'push-trigger.md'), (@(
+            '# message push',
+            ('## ' + $secTrigger),
+            '- push',
+            '- message'
+        ) -join "`n"), $utf8)
+        $planStruct = Invoke-Plan -RootPath $struct -Text $cnStructReq -FeatureName 'dict-page'
+        $repStruct = @($planStruct.Report) -join "`n"
+        Assert-Case 'a declared trigger word outranks a longer legacy card' (@($planStruct.ModuleHits).Count -gt 0 -and $planStruct.ModuleHits[0] -eq 'dict-page')
+        Assert-Case 'structured hits are marked in the report' ($repStruct -match 'dict-page\s+\(score\s+\d+,\s*trigger\)')
+        Assert-Case 'a legacy card still matches but ranks after structured hits' (@($planStruct.ModuleHits) -contains 'long-generic' -and ([array]::IndexOf(@($planStruct.ModuleHits), 'long-generic') -gt 0))
+        Assert-Case 'a card whose trigger does not appear is not matched' (-not (@($planStruct.ModuleHits) -contains 'push-trigger'))
+        Assert-Case 'cards without triggers are reported for migration' (@($planStruct.NoTriggerCards) -contains 'long-generic')
 
         $empty = Join-Path $tmp 'empty'
         New-Item -ItemType Directory -Force -Path $empty | Out-Null

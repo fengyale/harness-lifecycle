@@ -839,7 +839,7 @@
               <tbody>
                 <tr><td class="nowrap">开工（L2/L3 第一条）</td><td><code>scripts\harness-start.ps1 -Feature &lt;name&gt; -Requirement "…"</code></td><td>跑 plan、建 summary 骨架、过 Stage 1、写 <code>.git/harness-task-started</code></td></tr>
                 <tr><td class="nowrap">排查（零代码）</td><td><code>harness-start.ps1 … -Investigation</code></td><td><code>flow: L1</code> + <code>record_kind: investigation</code>，三节内容不强制</td></tr>
-                <tr><td class="nowrap">需求 / 模块预判</td><td><code>scripts\harness-plan.ps1 -Requirement "…"</code></td><td>模块卡（只算专有词，通用 CRUD 词不计，至少 2 个命中）、必上技能、预计门禁、涉及表 / 接口（只读）</td></tr>
+                <tr><td class="nowrap">需求 / 模块预判</td><td><code>scripts\harness-plan.ps1 -Requirement "…"</code></td><td>模块卡（优先读「触发词」节，未写回退整卡）、必上技能、预计门禁、涉及表 / 接口（只读）；预填 top 1，第二模块需其触发词也命中</td></tr>
                 <tr><td class="nowrap">改动之后</td><td><code>scripts\suggest-flow.ps1</code></td><td>L0–L3 建议 + 预填 <code>flow</code> / <code>touched_modules</code>（只读）</td></tr>
                 <tr><td class="nowrap">阶段门</td><td><code>scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature &lt;name&gt;</code></td><td>编译 / 测试真跑；单阶段只用于中途复核</td></tr>
                 <tr><td class="nowrap">严格工作区</td><td><code>scripts\stage-gate.ps1 -Stage 4/7 -StrictWorktree</code></td><td>未暂存 / 未跟踪的业务文件从 WARN 升为 FAIL；<code>AGENTS.md</code> / <code>.harness/</code> / 平台目录不计入，<code>harnessTracked: false</code> 时 <code>scripts/</code> 也不计入；默认关，CI / 发版收尾用</td></tr>

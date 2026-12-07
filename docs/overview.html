@@ -707,7 +707,7 @@ flowchart LR
             <tbody>
               <tr><td>语义真假</td><td>门禁校验结构、计数、证据路径与退出码；结论的语义真假仍由人工评审兜底。</td></tr>
               <tr><td>技能调用</td><td><code>skill-calls.jsonl</code> 是结构化申报，缺记录只 WARN；不证明模型真的读取过文件。</td></tr>
-              <tr><td>模块识别</td><td>模块卡优先，路径推断兜底；匹配只算专有词（查询 / 导出 / 新增 / 显示 / 管理等通用 CRUD 词不计），至少 2 个命中才进入候选与 top 2 预填。结果是候选，不是项目真相，可用 <code>-Modules</code> 显式覆盖。</td></tr>
+              <tr><td>模块识别</td><td>模块卡优先，路径推断兜底；卡片有「触发词」节时只按触发词 / 模块名 / 关键入口标识符匹配，未写则回退整卡。预填只写 top 1，第二个仅在其触发词也命中时写入。结果是候选，可用 <code>-Modules</code> 显式覆盖。</td></tr>
               <tr><td>重复检测</td><td>关键词 + 提交文件路径，不是代码级重复分析；<code>path-match</code> 优先核对，<code>keyword-only</code> 只作提示。</td></tr>
               <tr><td>测试跳过</td><td>WARN 不等于 PASS，报告单独计数；无原因仍 FAIL。</td></tr>
               <tr><td> adoption 开关</td><td><code>requireTaskStart</code> 默认 true（关掉要写明原因）；<code>reviewLedgerStrict</code> 新装 true、升级 false，需补完第一张表后手动打开。</td></tr>

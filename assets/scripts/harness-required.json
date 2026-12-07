@@ -99,6 +99,10 @@
   "negationWords": ["不要", "禁止", "无需", "不适用", "不是", "不用", "改用", "替代", "删掉"],
   "patternSections": ["模式", "反例", "证据"],
   "moduleSections": ["职责", "关键入口", "依赖与数据", "重点", "难点", "坑点", "验证方式", "证据锚点"],
+  "_moduleTriggerSections说明": "可选：模块卡里声明专有词的节名（别名按顺序找第一个）。harness-plan 只按这里的词、模块名与关键入口里的标识符匹配；没有该节或节内没有可用词时回退整卡匹配。不要写查询/新增/管理这类通用词。",
+  "moduleTriggerSections": ["触发词", "Triggers"],
+  "_moduleEntrySections说明": "可选：匹配时读取标识符（类名/文件名/表名）的节名。默认取「关键入口」；项目改名后在这里同步。",
+  "moduleEntrySections": ["关键入口", "Key entries"],
   "required": [
     "AGENTS.md",
     ".harness/rules/编码规范.md",

@@ -37,7 +37,8 @@
                            project already has it; when it is missing the file
                            is MANUAL (copy the block from the package by hand)
                            -- a project rules file is never rewritten
-    harness-required.json  known keys MERGE (required / requiredAnyOf / sqlGate)
+    harness-required.json  known keys MERGE (required / requiredAnyOf / sqlGate /
+                           module trigger sections and other checker blocks)
     platform agents        ADD missing, MANUAL when different
     .harness/lessons.md    moved once from .harness/metrics/lessons.md;
     .harness/lessons-promoted.txt  moved once from .harness/metrics/promoted.txt
@@ -103,7 +104,7 @@ $MergeKnown = -not $NoMergeKnown
 # One list for both the delta report and the actual merge. Two copies used to be
 # maintained by hand, so adding a key could report "by hand" while the merge
 # quietly did it (or vice versa). Keep this the only place to edit.
-$script:MergeKeys = @('required', 'requiredAnyOf', 'sqlGate', 'sqlReview', 'summaryContent', 'summaryLegacy', 'skillEvidence', 'recordsTracked', 'harnessTracked', 'groundingStrict', 'reviewLedger', 'reviewLedgerStrict', 'deliveryStatus', 'deliveryStatusStrict', 'requireTaskStart')
+$script:MergeKeys = @('required', 'requiredAnyOf', 'sqlGate', 'sqlReview', 'summaryContent', 'summaryLegacy', 'skillEvidence', 'recordsTracked', 'harnessTracked', 'groundingStrict', 'reviewLedger', 'reviewLedgerStrict', 'deliveryStatus', 'deliveryStatusStrict', 'requireTaskStart', 'moduleTriggerSections', 'moduleEntrySections')
 
 # summaryContent is the section vocabulary of the package-owned summary template.
 # A renamed template heading must reach an upgraded project, but project aliases
@@ -300,7 +301,7 @@ function Get-RequiredDelta {
         # Configuration blocks that the checkers read. A new script with an old
         # config silently skips its new check (check-summary returns early when
         # sqlReview / summaryContent is absent), so these must be named.
-        foreach ($key in @('sqlReview', 'summaryContent', 'skillEvidence', 'recordsTracked', 'reviewLedger', 'deliveryStatus')) {
+        foreach ($key in @('sqlReview', 'summaryContent', 'skillEvidence', 'recordsTracked', 'reviewLedger', 'deliveryStatus', 'moduleTriggerSections', 'moduleEntrySections')) {
             $srcHas = ($src.PSObject.Properties.Name -contains $key)
             $dstHas = ($dst.PSObject.Properties.Name -contains $key)
             if ($srcHas -and -not $dstHas) { $parts += ('add ' + $key + ' (new config block)') }

@@ -242,7 +242,7 @@ Old `summary.md` files predate fields such as `lesson_id` / `sql_review` / `deli
 | When | Command | Note |
 | --- | --- | --- |
 | Start | `scripts\harness-start.ps1 -Feature <name> -Requirement "<raw request>"` | first command for L2/L3; pre-commit enforces the marker for summary commits |
-| Requirement / modules / gates | `scripts\harness-plan.ps1 -Requirement "..."` | runs inside `harness-start`; can also run alone, read-only. Module cards count specific terms only (generic CRUD words such as query / export / add / show / manage are ignored) and need 2+ hits to become candidates or top-2 pre-fills |
+| Requirement / modules / gates | `scripts\harness-plan.ps1 -Requirement "..."` | runs inside `harness-start`; can also run alone, read-only. Module cards are matched by their trigger-words section when present (whole-card fallback otherwise); top 1 is pre-filled, and a second module only when its trigger also appears |
 | After the change | `scripts\suggest-flow.ps1` | L0–L3 from the real diff, pre-fills `flow:` / `touched_modules:` |
 | Stage gate | `scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature <name>` | compile / test criteria really run the `AGENTS.md` commands; a single stage is for mid-task checks |
 | Strict worktree | `scripts\stage-gate.ps1 -Stage 4/7 -StrictWorktree` | turns the unstaged / untracked business-file WARN into a FAIL; `AGENTS.md` / `.harness/` / platform dirs are ignored, and so is `scripts/` when `harnessTracked: false`; off by default, use in CI / release close-out |

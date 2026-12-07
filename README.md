@@ -243,7 +243,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 | 时机 | 命令 | 说明 |
 | --- | --- | --- |
 | 开工 | `scripts\harness-start.ps1 -Feature <name> -Requirement "<需求原文>"` | L2/L3 的第一条命令；pre-commit 对 summary 提交强制校验 marker |
-| 需求 / 模块 / 门禁预判 | `scripts\harness-plan.ps1 -Requirement "..."` | `harness-start` 内部会跑；也可单独跑，只读。模块卡只算专有词（查询 / 导出 / 新增 / 显示 / 管理等通用 CRUD 词不计），至少 2 个命中才进入候选与 top 2 预填 |
+| 需求 / 模块 / 门禁预判 | `scripts\harness-plan.ps1 -Requirement "..."` | `harness-start` 内部会跑；也可单独跑，只读。模块卡优先读「触发词」节（专有词；未写则回退整卡匹配），top 1 预填，第二个仅在其触发词也命中时写入 |
 | 改动之后 | `scripts\suggest-flow.ps1 [-Feature <名>]` | 按真实 diff 给 L0–L3，并预填 `flow:` / `touched_modules:`；默认按当前特性过滤，避免整仓未提交改动干扰 |
 | 阶段门 | `scripts\stage-gate.ps1 -Stage 1/3/5/6/7/10 -Feature <name>` | 编译 / 测试判据真跑 `AGENTS.md` 的命令；单阶段只用于中途复核 |
 | 严格工作区 | `scripts\stage-gate.ps1 -Stage 4/7 -StrictWorktree` | 把「未暂存 / 未跟踪的业务文件」从 WARN 升为 FAIL；`AGENTS.md` / `.harness/` / 平台目录不计入，`harnessTracked: false` 时 `scripts/` 也不计入；默认关，CI / 发版收尾用 |

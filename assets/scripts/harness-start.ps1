@@ -531,7 +531,7 @@ function Invoke-Start {
     # argument always wins, so a re-run cannot silently move the declaration.
     $hintFlow = ''
     $hintModules = @()
-    $strongCandidates = @()
+    $triggerCandidates = @()
     $moduleCandidates = @()
     if (-not $NoPlan) {
         $planScript = Join-Path $RootPath 'scripts\harness-plan.ps1'
@@ -552,25 +552,27 @@ function Invoke-Start {
                 foreach ($line in $planLines) {
                     $fm = [regex]::Match($line, 'level hint\s*:\s*(L[0-3])')
                     if ($fm.Success) { $hintFlow = $fm.Groups[1].Value }
-                    $mm = [regex]::Match($line, '^\s*-\s+(\S+)\s+\(score\s+(\d+)\)\s+\[\.harness/modules/')
+                    $mm = [regex]::Match($line, '^\s*-\s+(\S+)\s+\(score\s+\d+(?:,\s*(trigger))?\)\s+\[\.harness/modules/')
                     if ($mm.Success) {
                         $candName = $mm.Groups[1].Value
-                        $candScore = [int]$mm.Groups[2].Value
+                        $isTrigger = $mm.Groups[2].Success
                         if (-not ($moduleCandidates -contains $candName)) { $moduleCandidates += $candName }
-                        # Only a strong match is a pre-fill candidate: a score-1
-                        # card usually shares one common word and would send stage
-                        # 3/5/7/8 to the wrong module.
-                        if ($candScore -ge 2 -and -not ($strongCandidates -contains $candName)) {
-                            $strongCandidates += $candName
+                        if ($isTrigger -and -not ($triggerCandidates -contains $candName)) {
+                            $triggerCandidates += $candName
                         }
                     }
                 }
-                # harness-plan prints cards by score (desc) then name, so the first
-                # two strong candidates are the highest-scoring ones. Writing every
-                # score>=2 card let one requirement name six modules and made the
-                # gate compile/test all of them; the rest stay candidates that the
-                # caller confirms with -Modules.
-                $candidatesToWrite = @($strongCandidates | Select-Object -First 2)
+                # Pre-fill the first candidate only. A second module is written
+                # only when its own declared trigger word appears in the
+                # requirement; falling back to "top 2 by score" is what pulled an
+                # unrelated long card into the gate. Everything else stays a
+                # candidate for the caller to confirm with -Modules.
+                $candidatesToWrite = @()
+                if ($moduleCandidates.Count -gt 0) { $candidatesToWrite += $moduleCandidates[0] }
+                foreach ($tc in $triggerCandidates) {
+                    if ($candidatesToWrite.Count -ge 2) { break }
+                    if ($candidatesToWrite -notcontains $tc) { $candidatesToWrite += $tc }
+                }
                 $notWrittenCandidates = @($moduleCandidates | Where-Object { $candidatesToWrite -notcontains $_ })
                 # An explicit -Modules always wins, so the "pass -Modules" hint
                 # would contradict what the caller just did.
@@ -578,7 +580,7 @@ function Invoke-Start {
                     if ($candidatesToWrite.Count -eq 0 -and $notWrittenCandidates.Count -gt 0) {
                         Write-Host ('[INFO] module candidates not written: ' + ($notWrittenCandidates -join ', ') + '; confirm and pass -Modules if one is real') -ForegroundColor DarkGray
                     } elseif ($notWrittenCandidates.Count -gt 0) {
-                        Write-Host ('[INFO] other module candidates not written (cap: top 2; confirm and pass -Modules if real): ' + ($notWrittenCandidates -join ', ')) -ForegroundColor DarkGray
+                        Write-Host ('[INFO] other module candidates not written (cap: top 1 + trigger-matched second; confirm and pass -Modules if real): ' + ($notWrittenCandidates -join ', ')) -ForegroundColor DarkGray
                     }
                 }
                 $hintModules = $candidatesToWrite
@@ -783,7 +785,7 @@ function Invoke-StartSelfTest {
             "Write-Host 'harness plan (stub)'",
             "Write-Host '  level hint  : L3 -- stub hint'",
             "Write-Host '  - core  (score 5)  [.harness/modules/core.md]'",
-            "Write-Host '  - extra  (score 2)  [.harness/modules/extra.md]'",
+            "Write-Host '  - extra  (score 2, trigger)  [.harness/modules/extra.md]'",
             "Write-Host '  - third  (score 2)  [.harness/modules/third.md]'",
             "Write-Host '  - weak  (score 1)  [.harness/modules/weak.md]'",
             'exit 0'
@@ -799,10 +801,27 @@ function Invoke-StartSelfTest {
         Assert-Case 'plan hint fills touched_modules when -Modules is not passed' ($textP -match '(?m)(?<![A-Za-z0-9_\-])touched_modules: core')
         Assert-Case 'pre-fill names the plan as its source' ($logP -match 'plan hint')
         Assert-Case 'weak module candidates are not pre-filled' (($textP -match '(?m)(?<![A-Za-z0-9_\-])touched_modules: core') -and ($textP -notmatch 'touched_modules:[^\r\n]*weak'))
-        Assert-Case 'only the top two strong candidates are pre-filled' (($textP -match '(?m)(?<![A-Za-z0-9_\-])touched_modules: core, extra') -and ($textP -notmatch 'third'))
+        Assert-Case 'top 1 plus the trigger-matched second are pre-filled' (($textP -match '(?m)(?<![A-Za-z0-9_\-])touched_modules: core, extra') -and ($textP -notmatch 'third'))
         Assert-Case 'overflowing strong candidates are listed for confirmation' ($logP -match 'other module candidates not written.*third')
         Assert-Case 'weak module candidates are listed for confirmation' (($logP -match 'weaker module candidates|module candidates not written') -and ($logP -match 'weak'))
         Assert-Case 'a plan-hinted start still blocks on placeholder content' ($codeP -eq 1)
+
+        # Fallback cards (no trigger marker) pre-fill the top one only: a wrong
+        # second module used to drag unrelated compile/test rows into the gate.
+        $fallbackPlan = @(
+            "Write-Host '  level hint  : L3 -- stub hint'",
+            "Write-Host '  - core  (score 5)  [.harness/modules/core.md]'",
+            "Write-Host '  - extra  (score 2)  [.harness/modules/extra.md]'",
+            'exit 0'
+        ) -join "`r`n"
+        [System.IO.File]::WriteAllText((Join-Path $tmp4 'scripts\harness-plan.ps1'), ($fallbackPlan + "`r`n"), $Utf8NoBom)
+        $linesF = @(Invoke-Start -RootPath $tmp4 -FeatureName 'fallback-only' -RequirementText 'demo request' -FlowValue 'L2' -ModulesText '' -FlowExplicit $false -ModulesExplicit $false 6>&1)
+        $logF = ($linesF | ForEach-Object { "$_" }) -join "`n"
+        $spF = Join-Path $tmp4 '.harness\changes\fallback-only\summary.md'
+        $textF = ''
+        if (Test-Path -LiteralPath $spF) { $textF = [System.IO.File]::ReadAllText($spF, [System.Text.Encoding]::UTF8) }
+        Assert-Case 'legacy cards pre-fill only the first candidate' (($textF -match '(?m)(?<![A-Za-z0-9_\-])touched_modules: core') -and ($textF -notmatch 'touched_modules:[^\r\n]*extra'))
+        Assert-Case 'the skipped second candidate is reported' ($logF -match 'other module candidates not written.*extra')
 
         # --- an explicit argument wins over the hint (and says so)
         $linesE = @(Invoke-Start -RootPath $tmp4 -FeatureName 'explicit' -RequirementText 'demo request' -FlowValue 'L2' -ModulesText 'manual' 6>&1)
