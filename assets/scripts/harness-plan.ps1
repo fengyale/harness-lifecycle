@@ -47,6 +47,34 @@ $CnStop = @(
     (-join ([char]0x5F00, [char]0x53D1)),   # develop
     (-join ([char]0x6280, [char]0x80FD))    # skill
 )
+# Module matching needs its own noise list: a module card is long, so generic
+# CRUD / UI words ("query", "export", "add", "show", "manage") appear in almost
+# every card and drown the one module the requirement is actually about. These
+# words stay meaningful for skills, so they are filtered per call, not in
+# Get-Terms.
+$CnModuleNoise = @(
+    (-join ([char]0x67E5, [char]0x8BE2)),   # query
+    (-join ([char]0x5BFC, [char]0x51FA)),   # export
+    (-join ([char]0x5BFC, [char]0x5165)),   # import
+    (-join ([char]0x65B0, [char]0x589E)),   # add
+    (-join ([char]0x7F16, [char]0x8F91)),   # edit
+    (-join ([char]0x5220, [char]0x9664)),   # delete
+    (-join ([char]0x663E, [char]0x793A)),   # show
+    (-join ([char]0x5217, [char]0x8868)),   # list
+    (-join ([char]0x8BE6, [char]0x60C5)),   # detail
+    (-join ([char]0x9875, [char]0x9762)),   # page
+    (-join ([char]0x7BA1, [char]0x7406)),   # manage
+    (-join ([char]0x64CD, [char]0x4F5C)),   # operate
+    (-join ([char]0x8BB0, [char]0x5F55)),   # record
+    (-join ([char]0x4E00, [char]0x4E2A)),   # one / a
+    (-join ([char]0x8FD9, [char]0x4E2A)),   # this
+    (-join ([char]0x90A3, [char]0x4E2A)),   # that
+    (-join ([char]0x76F8, [char]0x5173)),   # related
+    (-join ([char]0x8FDB, [char]0x884C)),   # carry out
+    (-join ([char]0x53EF, [char]0x4EE5)),   # can
+    (-join ([char]0x5982, [char]0x4F55)),   # how
+    (-join ([char]0x662F, [char]0x5426))    # whether
+)
 
 function New-Cn {
     param([int[]]$Codes)
@@ -85,12 +113,14 @@ function Get-Terms {
 }
 
 function Get-Score {
-    param([string]$Haystack, [string[]]$Terms)
+    param([string]$Haystack, [string[]]$Terms, [string[]]$Ignore)
     if (-not $Haystack) { return 0 }
     $h = $Haystack.ToLower()
     $score = 0
     foreach ($t in @($Terms)) {
-        if ($t -and $h.Contains($t.ToLower())) { $score++ }
+        if (-not $t) { continue }
+        if ($Ignore -and ($Ignore -contains $t)) { continue }
+        if ($h.Contains($t.ToLower())) { $score++ }
     }
     return $score
 }
@@ -155,13 +185,16 @@ function Invoke-Plan {
             $title = ''
             $tm = [regex]::Match($cardText, '(?m)^#\s+(.+)$')
             if ($tm.Success) { $title = $tm.Groups[1].Value.Trim() }
-            $score = Get-Score -Haystack ($base + ' ' + $title + ' ' + $cardText) -Terms $terms
+            # Filter the generic CRUD / UI words: a long card that only shares
+            # "query / export / add / show / manage" is not a match, and letting
+            # it through used to push the real card out of the top two pre-fills.
+            $score = Get-Score -Haystack ($base + ' ' + $title + ' ' + $cardText) -Terms $terms -Ignore $CnModuleNoise
             $cardRows.Add([pscustomobject]@{ Name = $base; File = $f.Name; Title = $title; Score = $score })
         }
     }
     # .ToArray() first: PS 5.1 throws "Argument types do not match" when @() is
     # applied directly to a List[object].
-    $cardHits = @($cardRows.ToArray() | Where-Object { $_.Score -gt 0 } | Sort-Object @{ Expression = 'Score'; Descending = $true }, @{ Expression = 'Name' })
+    $cardHits = @($cardRows.ToArray() | Where-Object { $_.Score -ge 2 } | Sort-Object @{ Expression = 'Score'; Descending = $true }, @{ Expression = 'Name' })
     $allCards = @($cardRows.ToArray() | ForEach-Object { $_.Name } | Sort-Object)
 
     # -------------------------------------------------------------- skills
@@ -431,6 +464,36 @@ function Invoke-PlanSelfTest {
         $rep4 = @($plan4.Report) -join "`n"
         Assert-Case 'two strong cards keep the hint at L2' ($plan4.LevelHint -eq 'L2')
         Assert-Case 'two strong cards ask for module confirmation' ($rep4 -match 'confirm touched_modules')
+
+        # Module cards are long, so generic CRUD / UI words used to match every
+        # card and push the real one out of the top-two pre-fill. A card may
+        # share "query / export / add / show / manage" and still not be about
+        # the requirement; only a non-generic (domain) term counts.
+        $cnDict = New-Cn @(0x8BCD, 0x5178)
+        $cnDictTable = New-Cn @(0x8BCD, 0x5178, 0x8868)
+        $cnCost = New-Cn @(0x6210, 0x672C)
+        $cnControl = New-Cn @(0x63A7, 0x5236)
+        $cnSync = New-Cn @(0x540C, 0x6B65)
+        $cnTask = New-Cn @(0x4EFB, 0x52A1)
+        $cnQuery = New-Cn @(0x67E5, 0x8BE2)
+        $cnExport = New-Cn @(0x5BFC, 0x51FA)
+        $cnAdd = New-Cn @(0x65B0, 0x589E)
+        $cnShow = New-Cn @(0x663E, 0x793A)
+        $cnManage = New-Cn @(0x7BA1, 0x7406)
+        $drift = Join-Path $tmp 'drift'
+        $driftModules = Join-Path (Join-Path $drift '.harness') 'modules'
+        New-Item -ItemType Directory -Force -Path $driftModules | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $driftModules 'common.md'),
+            ('# {0}' -f $cnDict) + "`n" + $cnDict + ' ' + $cnDictTable + ' DictVo DictQueryCondition', $utf8)
+        [System.IO.File]::WriteAllText((Join-Path $driftModules 'cost-control-basic.md'),
+            ('# {0}{1}' -f $cnCost, $cnControl) + "`n" + $cnCost + $cnControl + ' ' + $cnQuery + ' ' + $cnAdd + ' ' + $cnManage, $utf8)
+        [System.IO.File]::WriteAllText((Join-Path $driftModules 'sync-data-task.md'),
+            ('# {0}{1}' -f $cnSync, $cnTask) + "`n" + $cnSync + ' ' + $cnTask + ' ' + $cnQuery + ' ' + $cnExport + ' ' + $cnAdd + ' ' + $cnShow + ' ' + $cnManage, $utf8)
+        $planDrift = Invoke-Plan -RootPath $drift -Text ($cnDictTable + $cnQuery + $cnExport + $cnAdd + $cnShow) -FeatureName 'dict-query'
+        Assert-Case 'generic CRUD words alone do not match a module card' (-not ($planDrift.ModuleHits -contains 'sync-data-task') -and -not ($planDrift.ModuleHits -contains 'cost-control-basic'))
+        Assert-Case 'the domain word still matches its module card' ((@($planDrift.ModuleHits).Count -eq 1) -and ($planDrift.ModuleHits -contains 'common'))
+        $planGeneric = Invoke-Plan -RootPath $drift -Text $cnQuery -FeatureName ''
+        Assert-Case 'a single generic CRUD word matches no module' (@($planGeneric.ModuleHits).Count -eq 0)
 
         $empty = Join-Path $tmp 'empty'
         New-Item -ItemType Directory -Force -Path $empty | Out-Null
