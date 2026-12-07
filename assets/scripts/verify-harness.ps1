@@ -1169,6 +1169,10 @@ if (-not (Test-Path -LiteralPath $modulesRoot)) {
             $triggerStrict = $true
         }
         $missingTrigger = @()
+        $badTrigger = @()
+        $cnSep = -join ([char]0xFF0C, [char]0x3001, [char]0xFF1B)
+        $splitRx = '[,;' + $cnSep + ']'
+        $trimSet = (-join @([char]0x3002, [char]0xFF1A, [char]0xFF0C, '"', "'", '`', '.', ':', '*'))
         foreach ($c in $cards) {
             $t = [System.IO.File]::ReadAllText($c.FullName, [System.Text.Encoding]::UTF8)
             $body = ''
@@ -1178,7 +1182,11 @@ if (-not (Test-Path -LiteralPath $modulesRoot)) {
                 $m = [regex]::Match($t, $rx)
                 if ($m.Success) { $body = $m.Groups[1].Value; break }
             }
-            $usable = $false
+            # Count tokens with the same separators harness-plan uses. A line
+            # like "dict / SYS_DICTIONARY" is one unusable token there, so it
+            # must not pass here as "the section has text".
+            $tokens = 0
+            $bad = @()
             if ($body) {
                 $stripped = [regex]::Replace($body, '<!--.*?-->', '', [System.Text.RegularExpressions.RegexOptions]::Singleline)
                 foreach ($line in @($stripped -split "`r?`n")) {
@@ -1187,15 +1195,31 @@ if (-not (Test-Path -LiteralPath $modulesRoot)) {
                     if ($s.StartsWith('#') -or $s.StartsWith('>') -or $s.StartsWith('|') -or $s.StartsWith('```')) { continue }
                     $s = $s -replace '^[-*+]\s+', ''
                     $s = $s.Trim()
-                    if ($s.Length -ge 2 -and -not ($s.Contains('<') -or $s.Contains('>'))) { $usable = $true; break }
+                    if ($s -eq '') { continue }
+                    $parts = if ($s -match $splitRx) { @($s -split $splitRx) } else { @($s) }
+                    foreach ($p in $parts) {
+                        $tok = $p.Trim($trimSet.ToCharArray())
+                        if ($tok.Length -lt 2) { continue }
+                        if ($tok.Contains('<') -or $tok.Contains('>')) { continue }
+                        if ($tok -match '[/\\]' -or $tok -match '\s') { $bad += $tok; continue }
+                        $tokens++
+                    }
                 }
             }
-            if (-not $usable) { $missingTrigger += $c.BaseName }
+            if ($bad.Count -gt 0) {
+                $badTrigger += ($c.BaseName + ' (' + (($bad | Select-Object -First 3) -join ', ') + ')')
+            } elseif ($tokens -eq 0) {
+                $missingTrigger += $c.BaseName
+            }
         }
+        $mtKind = if ($triggerStrict) { 'FAIL' } else { 'WARN' }
         if ($missingTrigger.Count -gt 0) {
-            $mtKind = if ($triggerStrict) { 'FAIL' } else { 'WARN' }
             Add-Result 'module-triggers' $mtKind ('{0} card(s) have no usable {1} section; module matching falls back to whole-card text: {2}' -f $missingTrigger.Count, $triggerSections[0], ($missingTrigger -join ', '))
-        } else {
+        }
+        if ($badTrigger.Count -gt 0) {
+            Add-Result 'module-triggers' $mtKind ('{0} card(s) contain a trigger token that plan does not split (slash or whitespace); use comma / semicolon / ideographic separators or one per line: {1}' -f $badTrigger.Count, ($badTrigger -join '; '))
+        }
+        if ($missingTrigger.Count -eq 0 -and $badTrigger.Count -eq 0) {
             Add-Result 'module-triggers' 'PASS' "$($cards.Count) module card(s) declare usable trigger words"
         }
     }

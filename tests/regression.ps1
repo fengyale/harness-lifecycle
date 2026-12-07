@@ -1014,10 +1014,14 @@ $secTrigger = -join ([char]0x89E6, [char]0x53D1, [char]0x8BCD)
 [System.IO.File]::WriteAllText((Join-Path $mtModules 'card-a.md'), (@('# card a', '- [E1] card-a.md :: test') -join "`r`n"), $mtUtf8)
 [System.IO.File]::WriteAllText((Join-Path $mtModules 'card-b.md'), (@('# card b', ('## ' + $secTrigger), '- domain-word', '- [E1] card-b.md :: test') -join "`r`n"), $mtUtf8)
 [System.IO.File]::WriteAllText((Join-Path $mtModules 'card-c.md'), (@('# card c', ('## ' + $secTrigger), '<!-- only a comment -->', '- [E1] card-c.md :: test') -join "`r`n"), $mtUtf8)
+[System.IO.File]::WriteAllText((Join-Path $mtModules 'card-d.md'), (@('# card d', ('## ' + $secTrigger), '- dict / sys_dictionary / SysDictService', '- [E1] card-d.md :: test') -join "`r`n"), $mtUtf8)
 $mtOut = Invoke-Harness "$trProj\scripts\verify-harness.ps1" @{ Root = $trProj } | Out-String
-if (($mtOut -match '\[WARN\]\s+module-triggers') -and ($mtOut -match 'card-a') -and ($mtOut -match 'card-c') -and ($mtOut -notmatch 'module-triggers[^\r\n]*card-b')) {
+if (($mtOut -match '\[WARN\]\s+module-triggers[^\r\n]*no usable') -and ($mtOut -match 'card-a') -and ($mtOut -match 'card-c') -and ($mtOut -notmatch 'module-triggers[^\r\n]*card-b')) {
     Write-Host 'ok: cards without usable triggers are warned by name'
 } else { Write-Host 'BAD: module-triggers warning missing or wrong cards' -ForegroundColor Red; Write-Host $mtOut; $script:fail++ }
+if (($mtOut -match '\[WARN\]\s+module-triggers[^\r\n]*does not split') -and ($mtOut -match 'card-d')) {
+    Write-Host 'ok: a slash-separated trigger line is warned as unsplittable'
+} else { Write-Host 'BAD: slash-separated trigger line was not warned' -ForegroundColor Red; Write-Host $mtOut; $script:fail++ }
 $mtCfgPath = "$trProj\scripts\harness-required.json"
 $mtCfg = (Get-Content -LiteralPath $mtCfgPath -Raw -Encoding UTF8) | ConvertFrom-Json
 $mtCfg | Add-Member -NotePropertyName moduleTriggerStrict -NotePropertyValue $true -Force
