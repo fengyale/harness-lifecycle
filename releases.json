@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.38.7",
+    "title": "(触发词校验与解析口径对齐：斜杠/空白 token 报错)",
+    "body": [
+      "- verify-harness：module-triggers 与 harness-plan 使用同一套分隔符（逗号 / 分号 / 顿号 / 中文逗号、分号）切词",
+      "- 触发词 token 内含斜杠、反斜杠或空白时报 WARN；moduleTriggerStrict: true 时升 FAIL，并提示改用逗号/顿号/分号或一行一个",
+      "- 修复“一行写多个词”通过结构校验、但 plan 整行当 token 导致静默不匹配的问题",
+      "- regression 增加斜杠分隔的回归用例"
+    ]
+  },
+  {
     "version": "1.38.6",
     "title": "(触发词节纳入结构校验：缺节 WARN，可升 FAIL)",
     "body": [
