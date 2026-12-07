@@ -515,7 +515,7 @@ Check 'dry-run reports required delta'     ($dry -match 'add required:')
 Check 'dry-run reports requiredAnyOf'      ($dry -match 'add requiredAnyOf:')
 Check 'dry-run reports required removal'   ($dry -match 'remove required:.*scripts/red-line-scan\.ps1')
 Check 'dry-run reports sqlGate delta'      ($dry -match 'add sqlGate: true')
-Check 'dry-run reports new config blocks'  (($dry -match 'add sqlReview') -and ($dry -match 'add summaryContent') -and ($dry -match 'add skillEvidence') -and ($dry -match 'add recordsTracked') -and ($dry -match 'add reviewLedger') -and ($dry -match 'add moduleTriggerSections') -and ($dry -match 'add moduleEntrySections'))
+Check 'dry-run reports new config blocks'  (($dry -match 'add sqlReview') -and ($dry -match 'add summaryContent') -and ($dry -match 'add skillEvidence') -and ($dry -match 'add recordsTracked') -and ($dry -match 'add reviewLedger') -and ($dry -match 'add moduleTriggerSections') -and ($dry -match 'add moduleEntrySections') -and ($dry -match 'add moduleTriggerStrict'))
 Check 'dry-run reports the strict migration default' ($dry -match 'add groundingStrict: false')
 Check 'dry-run reports the review ledger migration default' ($dry -match 'add reviewLedgerStrict: false')
 Check 'dry-run reports the delivery config' ($dry -match 'add deliveryStatus')
@@ -609,6 +609,7 @@ Check 'required JSON merged: summaryContent added' ($mergedConfig.PSObject.Prope
 Check 'required JSON merged: recordsTracked added' ($mergedConfig.PSObject.Properties.Name -contains 'recordsTracked')
 Check 'required JSON merged: moduleTriggerSections added' ($mergedConfig.PSObject.Properties.Name -contains 'moduleTriggerSections')
 Check 'required JSON merged: moduleEntrySections added' ($mergedConfig.PSObject.Properties.Name -contains 'moduleEntrySections')
+Check 'required JSON merged: moduleTriggerStrict added' ($mergedConfig.PSObject.Properties.Name -contains 'moduleTriggerStrict')
 Check 'required JSON merged: harnessTracked added' ($mergedConfig.PSObject.Properties.Name -contains 'harnessTracked')
 # Strict mode is a migration default: an upgraded project must keep WARN until
 # its older skills are re-anchored, otherwise the first verify goes red.
@@ -644,7 +645,7 @@ Check 'AGENTS.md untouched' ((Get-Content -LiteralPath "$proj\AGENTS.md" -Raw) -
 
 Write-Host ''
 Write-Host '=== legacy summaryContent arrays ===' -ForegroundColor Cyan
-$oldDry = Invoke-Harness "$projOld\scripts\update-harness.ps1" @{ PackagePath = $newPkg; Root = $projOld } | Out-String
+$oldDry = Invoke-Harness "$projOld\scripts\update-harness.ps1" @{ PackagePath = $newPkg; Root = $projOld } | Out-String -Width 4096
 Check 'legacy summaryContent: dry-run reports the impact needle' ($oldDry -match 'summaryContent\.impact\s*\+')
 Check 'legacy summaryContent: dry-run reports the assumptions field' ($oldDry -match 'summaryContent\.assumptions\s*\+')
 Invoke-Harness "$projOld\scripts\update-harness.ps1" @{ PackagePath = $newPkg; Root = $projOld; Apply = $true; SkipHooks = $true; SkipVerify = $true } | Out-String
@@ -666,7 +667,7 @@ Check 'legacy reviewLedger: p0 final states replaced' ((@($oldMerged.reviewLedge
 # keys an upgraded project silently falls back to the old "anything goes" rule.
 Check 'legacy reviewLedger: P0 review states arrive' (@($oldMerged.reviewLedger.p0ReviewStatuses) -contains $pkgCfg.reviewLedger.p0ReviewStatuses[0])
 Check 'legacy reviewLedger: P0 merge states arrive' (@($oldMerged.reviewLedger.p0MergeStatuses) -contains $pkgCfg.reviewLedger.p0MergeStatuses[0])
-$oldDry2 = Invoke-Harness "$projOld\scripts\update-harness.ps1" @{ PackagePath = $newPkg; Root = $projOld } | Out-String
+$oldDry2 = Invoke-Harness "$projOld\scripts\update-harness.ps1" @{ PackagePath = $newPkg; Root = $projOld } | Out-String -Width 4096
 Check 'legacy summaryContent: second dry-run is clean' (-not ($oldDry2 -match 'summaryContent\.impact\s*\+'))
 Check 'legacy summaryContent: assumptions dry-run is clean' (-not ($oldDry2 -match 'summaryContent\.assumptions\s*\+'))
 

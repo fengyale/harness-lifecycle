@@ -1154,6 +1154,50 @@ if (-not (Test-Path -LiteralPath $modulesRoot)) {
         if ($cards.Count -gt 0 -and $bad -eq 0 -and $noEvidence -eq 0) {
             Add-Result 'modules' 'PASS' "$($cards.Count) module card(s) complete"
         }
+
+        # A trigger section is optional for migration, but a card without one
+        # silently falls back to whole-card matching. Surface it so a newly
+        # added card cannot regress structured matching unnoticed.
+        $triggerSections = @()
+        if ($cfg -and ($cfg.PSObject.Properties.Name -contains 'moduleTriggerSections') -and @($cfg.moduleTriggerSections).Count -gt 0) {
+            $triggerSections = @($cfg.moduleTriggerSections)
+        } else {
+            $triggerSections = @((-join ([char]0x89E6, [char]0x53D1, [char]0x8BCD)), 'Triggers')
+        }
+        $triggerStrict = $false
+        if ($cfg -and ($cfg.PSObject.Properties.Name -contains 'moduleTriggerStrict') -and $cfg.moduleTriggerStrict -eq $true) {
+            $triggerStrict = $true
+        }
+        $missingTrigger = @()
+        foreach ($c in $cards) {
+            $t = [System.IO.File]::ReadAllText($c.FullName, [System.Text.Encoding]::UTF8)
+            $body = ''
+            foreach ($sn in $triggerSections) {
+                if (-not $sn) { continue }
+                $rx = '(?ms)^#{1,6}[ \t]*' + [regex]::Escape([string]$sn) + '[^\r\n]*\r?\n(.*?)(?=^#{1,6}[ \t]*|\z)'
+                $m = [regex]::Match($t, $rx)
+                if ($m.Success) { $body = $m.Groups[1].Value; break }
+            }
+            $usable = $false
+            if ($body) {
+                $stripped = [regex]::Replace($body, '<!--.*?-->', '', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+                foreach ($line in @($stripped -split "`r?`n")) {
+                    $s = $line.Trim()
+                    if ($s -eq '') { continue }
+                    if ($s.StartsWith('#') -or $s.StartsWith('>') -or $s.StartsWith('|') -or $s.StartsWith('```')) { continue }
+                    $s = $s -replace '^[-*+]\s+', ''
+                    $s = $s.Trim()
+                    if ($s.Length -ge 2 -and -not ($s.Contains('<') -or $s.Contains('>'))) { $usable = $true; break }
+                }
+            }
+            if (-not $usable) { $missingTrigger += $c.BaseName }
+        }
+        if ($missingTrigger.Count -gt 0) {
+            $mtKind = if ($triggerStrict) { 'FAIL' } else { 'WARN' }
+            Add-Result 'module-triggers' $mtKind ('{0} card(s) have no usable {1} section; module matching falls back to whole-card text: {2}' -f $missingTrigger.Count, $triggerSections[0], ($missingTrigger -join ', '))
+        } else {
+            Add-Result 'module-triggers' 'PASS' "$($cards.Count) module card(s) declare usable trigger words"
+        }
     }
 }
 

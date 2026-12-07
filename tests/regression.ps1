@@ -1006,6 +1006,27 @@ if (($trOut -match '\[WARN\]\s+tracked') -and ($trOut -match 'red-line-scan\.ps1
     Write-Host 'ok: the tracked-core warning names both gate files'
 } else { Write-Host 'BAD: tracked-core warning did not name both gate files' -ForegroundColor Red; Write-Host $trOut; $script:fail++ }
 
+Step 'verify-harness flags module cards without usable triggers'
+$mtModules = Join-Path $trProj '.harness\modules'
+New-Item -ItemType Directory -Force -Path $mtModules | Out-Null
+$mtUtf8 = New-Object System.Text.UTF8Encoding($false)
+$secTrigger = -join ([char]0x89E6, [char]0x53D1, [char]0x8BCD)
+[System.IO.File]::WriteAllText((Join-Path $mtModules 'card-a.md'), (@('# card a', '- [E1] card-a.md :: test') -join "`r`n"), $mtUtf8)
+[System.IO.File]::WriteAllText((Join-Path $mtModules 'card-b.md'), (@('# card b', ('## ' + $secTrigger), '- domain-word', '- [E1] card-b.md :: test') -join "`r`n"), $mtUtf8)
+[System.IO.File]::WriteAllText((Join-Path $mtModules 'card-c.md'), (@('# card c', ('## ' + $secTrigger), '<!-- only a comment -->', '- [E1] card-c.md :: test') -join "`r`n"), $mtUtf8)
+$mtOut = Invoke-Harness "$trProj\scripts\verify-harness.ps1" @{ Root = $trProj } | Out-String
+if (($mtOut -match '\[WARN\]\s+module-triggers') -and ($mtOut -match 'card-a') -and ($mtOut -match 'card-c') -and ($mtOut -notmatch 'module-triggers[^\r\n]*card-b')) {
+    Write-Host 'ok: cards without usable triggers are warned by name'
+} else { Write-Host 'BAD: module-triggers warning missing or wrong cards' -ForegroundColor Red; Write-Host $mtOut; $script:fail++ }
+$mtCfgPath = "$trProj\scripts\harness-required.json"
+$mtCfg = (Get-Content -LiteralPath $mtCfgPath -Raw -Encoding UTF8) | ConvertFrom-Json
+$mtCfg | Add-Member -NotePropertyName moduleTriggerStrict -NotePropertyValue $true -Force
+[System.IO.File]::WriteAllText($mtCfgPath, (($mtCfg | ConvertTo-Json -Depth 10) + "`r`n"), $mtUtf8)
+$mtStrictOut = Invoke-Harness "$trProj\scripts\verify-harness.ps1" @{ Root = $trProj } | Out-String
+if ($mtStrictOut -match '\[FAIL\]\s+module-triggers') {
+    Write-Host 'ok: moduleTriggerStrict turns the trigger warning into a failure'
+} else { Write-Host 'BAD: moduleTriggerStrict did not fail' -ForegroundColor Red; Write-Host $mtStrictOut; $script:fail++ }
+
 Step 'uninstall removes all three hooks'
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$proj\scripts\uninstall-harness.ps1" -Root $proj | Out-Null
 foreach ($h in @('pre-commit','post-commit','pre-merge-commit')) {

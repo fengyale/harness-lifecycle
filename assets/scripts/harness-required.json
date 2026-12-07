@@ -103,6 +103,8 @@
   "moduleTriggerSections": ["触发词", "Triggers"],
   "_moduleEntrySections说明": "可选：匹配时读取标识符（类名/文件名/表名）的节名。默认取「关键入口」；项目改名后在这里同步。",
   "moduleEntrySections": ["关键入口", "Key entries"],
+  "_moduleTriggerStrict说明": "false = 模块卡缺少可用触发词节时 verify-harness 的 module-triggers 只 WARN（升级默认，兼容存量卡片）；true = 升为 FAIL，适合新项目或已补齐触发词的团队。",
+  "moduleTriggerStrict": false,
   "required": [
     "AGENTS.md",
     ".harness/rules/编码规范.md",

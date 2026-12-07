@@ -202,6 +202,8 @@ A single-module project keeps one row per command; for tests, do not hide every 
 
 Skills have the stale check (the content hash of the E2 targets differs from `- verified-hash:`; an old skill without a hash only WARNs, so checkout mtimes no longer cause false stale alerts); module cards use the same shape. Put `- verified: YYYY-MM-DD` in the card header, and `metrics.ps1` cross-references `touched_modules`: when the module was touched in the window but the card was last written before that first touch, the verdict names the card for a re-read. A touch does not prove staleness (an implementation change may not affect what the card records), so it is a WARN, never a blocker. A busy window (>=20 commits) also adds one nudge to run `consistency-verifier` (wiki / module cards vs code drift) — guidance-level triggers no longer depend on someone remembering the monthly checkup.
 
+A module card may declare a trigger-words section (5-10 specific words, separated by comma / semicolon or one per line): `harness-plan` matches only those words, the module name and key-entry identifiers, and falls back to whole-card text when the section is absent. `verify-harness` reports a `module-triggers` WARN for a missing or empty section, and turns it into a FAIL when `moduleTriggerStrict: true` — a new card cannot silently undo the structured matching.
+
 ## Starting a task with one command
 
 Run this as the first command of any requirement:

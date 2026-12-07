@@ -203,6 +203,8 @@ scripts/                     探测、扫描、阶段门、字段校验、度量
 
 技能有 stale 检查（E2 锚点文件内容哈希与技能里的 `- verified-hash:` 不一致 → 提醒重读；老格式没有 hash 只 WARN，不再用 mtime 误判），模块卡走同构机制：卡片头部写一行 `- verified: YYYY-MM-DD`，`metrics.ps1` 交叉核对 `touched_modules`——模块在本窗口被任务触及、而卡片最后更新早于最早触及时间时，verdict 点名「重读代码、更新卡片、或确认仍成立」。触及不等于过期（可能只是改了实现没改坑点），所以只 WARN 不拦流程。代码大改的窗口（≥20 commits）还会追加一次 `consistency-verifier`（wiki / 模块卡 vs 代码漂移核对）的委派提示——引导层触发不再只靠人记得每月体检。
 
+模块卡可选写「触发词」节（5–10 个专有词，用逗号 / 顿号 / 分号分隔或一行一个）：`harness-plan` 只按它 + 模块名 + 关键入口标识符匹配，没写则回退整卡。`verify-harness` 的 `module-triggers` 会对缺节或空节报 WARN，`moduleTriggerStrict: true` 时升 FAIL，防止新卡把刚修好的结构化匹配带偏。
+
 ## 开工一条命令
 
 需求进来先跑：
