@@ -112,6 +112,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-git-hooks.ps
 三个 hook：
 
 - `pre-commit`：红线扫描（只查新增行；diff 模式自带 `-U0` / `--cached` 校验，用错直接 FAIL 并给重跑命令）、SQL 评审、summary 字段与验收标准/影响面/任务拆分三节内容、L1 声明核对；
+- SQL 评审绑定：优先本提交 summary → `HARNESS_TASK` → 任务指针 → 唯一记录。`recordsTracked: true` 时选中的 summary 必须已入库，仅磁盘的评审会被拒绝；走指针 / 唯一记录绑定会打印 WARN，提示用 `HARNESS_TASK` 确认；
 - `post-commit`：记录本次提交是否被门禁覆盖，用于计算绕过率；
 - `pre-merge-commit`：合并提交同样经过门禁。
 

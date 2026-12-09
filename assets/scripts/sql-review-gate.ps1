@@ -12,6 +12,9 @@
     4) the only summary.md under .harness/changes <- single-record projects
     With several records and no explicit declaration the gate FAILs: picking a
     random older review once let an unrelated summary pass a new hospital's SQL.
+    When recordsTracked=true (default), the selected summary must also be
+    tracked by git; an on-disk-only review is refused. Binding via the pointer
+    or the single-record rule prints a WARN so HARNESS_TASK can confirm it.
 
   SCOPE
     Only source extensions that carry SQL are inspected. The gate script itself and
@@ -40,6 +43,35 @@ function Test-GitIgnored {
     $ErrorActionPreference = 'Continue'
     try {
         & git -C $root check-ignore -q -- $Rel 2>$null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
+function Get-RecordsTracked {
+    $p = Join-Path (Join-Path $root 'scripts') 'harness-required.json'
+    if (-not (Test-Path -LiteralPath $p)) { return $true }
+    try {
+        $cfg = (Get-Content -LiteralPath $p -Raw -Encoding UTF8) | ConvertFrom-Json
+        if ($cfg.PSObject.Properties.Name -contains 'recordsTracked') { return [bool]$cfg.recordsTracked }
+    } catch { }
+    return $true
+}
+
+# A review that only exists on this disk cannot answer for a committed SQL
+# change when the project declares recordsTracked=true: the summary-order audit
+# expects records to travel with the repository.
+function Test-TrackedSummary {
+    param([string]$Feature)
+    if (-not $Feature) { return $false }
+    $rel = '.harness/changes/' + $Feature + '/summary.md'
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & git -C $root ls-files --error-unmatch -- $rel 2>$null | Out-Null
         return ($LASTEXITCODE -eq 0)
     } catch {
         return $false
@@ -137,16 +169,17 @@ if (Test-GitIgnored '.harness/changes/__probe__') {
 # ---- candidates: this commit -> HARNESS_TASK -> task pointer -> only record
 $candidates = New-Object System.Collections.Generic.List[string]
 $inCommit = @{}
+$source = @{}
 foreach ($f in $diff.Files) {
     $m = [regex]::Match($f, '(?i)^\.harness/changes/([^/]+)/summary\.md$')
     if (-not $m.Success) { continue }
     if ($m.Groups[1].Value -eq '_template') { continue }
     $p = Join-Path $root ($f -replace '/', '\')
-    if (-not $candidates.Contains($p)) { $candidates.Add($p); $inCommit[$p] = $true }
+    if (-not $candidates.Contains($p)) { $candidates.Add($p); $inCommit[$p] = $true; $source[$p] = 'commit' }
 }
 if ($env:HARNESS_TASK) {
     $escape = Join-Path $root (".harness\changes\{0}\summary.md" -f $env:HARNESS_TASK)
-    if ((Test-Path -LiteralPath $escape) -and -not $candidates.Contains($escape)) { $candidates.Add($escape) }
+    if ((Test-Path -LiteralPath $escape) -and -not $candidates.Contains($escape)) { $candidates.Add($escape); $source[$escape] = 'harness-task' }
 }
 # Same attribution order the pre-commit hook uses for source changes
 # (HARNESS_TASK -> .git/harness-current-task -> the only record directory).
@@ -164,7 +197,7 @@ if ($candidates.Count -eq 0) {
                 $taskName = $taskName.Trim()
                 if ($taskName) {
                     $ptrSummary = Join-Path $root (".harness\changes\{0}\summary.md" -f $taskName)
-                    if (Test-Path -LiteralPath $ptrSummary) { $candidates.Add($ptrSummary) }
+                    if ((Test-Path -LiteralPath $ptrSummary) -and -not $candidates.Contains($ptrSummary)) { $candidates.Add($ptrSummary); $source[$ptrSummary] = 'pointer' }
                 }
             }
         }
@@ -177,19 +210,28 @@ if ($candidates.Count -eq 0) {
         # summaries without a pointer are a refusal, not a lookup.
         $all = Get-ChildItem -LiteralPath $changes -Recurse -Filter summary.md -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Directory.Name -ne '_template' }
-        if (@($all).Count -eq 1) { $candidates.Add($all[0].FullName) }
+        if (@($all).Count -eq 1) { $candidates.Add($all[0].FullName); $source[$all[0].FullName] = 'single-record' }
     }
 }
 
 # ---- evaluate
-$note = ''
-$noteFrom = ''
+# A summary carried by the commit outranks pointer/single-record guesses; within
+# the winning pool the most detailed note wins.
+$valid = New-Object System.Collections.Generic.List[object]
 foreach ($c in $candidates) {
     $v = Get-NoteValue -Path $c
     if ($null -eq $v) { continue }
     if ($v.Length -lt 4 -or $v -match '(?i)^todo') { continue }
-    # prefer the most detailed note when several summaries are candidates
-    if ($v.Length -gt $note.Length) { $note = $v; $noteFrom = $c }
+    $valid.Add([pscustomobject]@{ Path = $c; Value = $v })
+}
+$note = ''
+$noteFrom = ''
+if ($valid.Count -gt 0) {
+    $commitValid = @($valid | Where-Object { $inCommit.ContainsKey($_.Path) })
+    $pool = if ($commitValid.Count -gt 0) { $commitValid } else { $valid.ToArray() }
+    foreach ($e in $pool) {
+        if ($e.Value.Length -gt $note.Length) { $note = $e.Value; $noteFrom = $e.Path }
+    }
 }
 
 Write-Host ("[INFO] SQL lines in staged source: {0}" -f $sqlLines.Count)
@@ -213,7 +255,22 @@ if ($note) {
     }
     $label = Split-Path -Leaf (Split-Path -Parent $noteFrom)
     $where = if ($inCommit.ContainsKey($noteFrom)) { 'in this commit' } else { 'on disk, not in this commit' }
-    Write-Host ("[PASS] sql_review ({0}, {1}): {2}" -f $label, $where, $note)
+    $boundBy = if ($source.ContainsKey($noteFrom)) { $source[$noteFrom] } else { 'unknown' }
+    $tracked = Test-TrackedSummary -Feature $label
+    $recordsTracked = Get-RecordsTracked
+    if ($recordsTracked -and -not $tracked) {
+        Write-Host ("[FAIL] sql_review came from .harness/changes/{0}/summary.md, which is not tracked by git." -f $label)
+        Write-Host '       Commit the summary first (or include it in this commit), then commit the SQL.'
+        Write-Host '       If records are intentionally local, set recordsTracked=false and say why.'
+        exit 1
+    }
+    if (-not $recordsTracked -and -not $tracked) {
+        Write-Host '[WARN] recordsTracked=false: binding to an on-disk, untracked sql_review' -ForegroundColor Yellow
+    }
+    if ($boundBy -eq 'pointer' -or $boundBy -eq 'single-record') {
+        Write-Host ("[WARN] sql_review bound via {0}; pass HARNESS_TASK={1} to confirm the binding." -f $boundBy, $label) -ForegroundColor Yellow
+    }
+    Write-Host ("[PASS] sql_review ({0}, {1}; bound by {2}): {3}" -f $label, $where, $boundBy, $note)
     exit 0
 }
 

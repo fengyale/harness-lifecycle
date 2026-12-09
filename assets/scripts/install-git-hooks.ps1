@@ -465,6 +465,11 @@ if [ -n "$SOURCE_CHANGES" ] && [ "$REPLAY_CONTEXT" -eq 0 ] && [ "${HARNESS_ALLOW
         echo "       remove that ignore rule, or set recordsTracked=false to turn the gate off on purpose." >&2
         printf '{"event":"assoc_skip","ts":"%s","reason":"ignored"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/.harness/metrics/gate.jsonl" 2>/dev/null
       else
+        STAGED_REC=$(git -c core.quotepath=false diff --cached --name-only -- .harness/changes 2>/dev/null | grep -E '^\.harness/changes/([^/]+/summary\.md|_small\.md)$' | grep -v '^\.harness/changes/_template/' || true)
+        if [ -z "$STAGED_REC" ]; then
+          echo "[WARN] .harness/changes exists on disk but no record is in HEAD or this commit: the change-record gate is off." >&2
+          echo "       commit the summary (or _small.md), or set recordsTracked=false to turn it off on purpose." >&2
+        fi
         printf '{"event":"assoc_skip","ts":"%s","reason":"not-committed"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/.harness/metrics/gate.jsonl" 2>/dev/null
       fi
     fi

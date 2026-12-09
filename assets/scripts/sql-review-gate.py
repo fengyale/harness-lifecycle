@@ -10,11 +10,15 @@ BINDING (the note does NOT have to travel with the commit)
   4) the only summary.md under .harness/changes <- single-record projects
 With several records and no explicit declaration the gate FAILs: picking a
 random older review once let an unrelated summary pass a new hospital's SQL.
+When recordsTracked=true (default), the selected summary must also be tracked
+by git; an on-disk-only review is refused. Binding via the pointer or the
+single-record rule prints a WARN so HARNESS_TASK can confirm it.
 
 SCOPE: only source extensions that carry SQL are inspected; the gate script
 itself and all .md files are skipped.
 """
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -25,6 +29,27 @@ def is_ignored(root, rel):
     """True only when git explicitly reports the path as ignored."""
     try:
         r = subprocess.run(['git', '-C', root, 'check-ignore', '-q', '--', rel],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def records_tracked(root):
+    p = os.path.join(root, 'scripts', 'harness-required.json')
+    try:
+        with open(p, 'r', encoding='utf-8') as fh:
+            return bool(json.load(fh).get('recordsTracked', True))
+    except Exception:
+        return True
+
+
+def summary_tracked(root, feature):
+    if not feature:
+        return False
+    rel = '.harness/changes/%s/summary.md' % feature
+    try:
+        r = subprocess.run(['git', '-C', root, 'ls-files', '--error-unmatch', '--', rel],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return r.returncode == 0
     except Exception:
@@ -148,7 +173,7 @@ def main():
         print('       Remove the ignore pattern, then add the summary with its sql_review line.')
         return 1
 
-    candidates, in_commit = [], set()
+    candidates, in_commit, source = [], set(), {}
     for f in files:
         m = re.match(r'^\.harness/changes/([^/]+)/summary\.md$', f, re.I)
         if not m or m.group(1) == '_template':
@@ -157,11 +182,13 @@ def main():
         if p not in candidates:
             candidates.append(p)
             in_commit.add(p)
+            source[p] = 'commit'
     task = os.environ.get('HARNESS_TASK')
     if task:
         p = os.path.join(root, '.harness', 'changes', task, 'summary.md')
         if os.path.isfile(p) and p not in candidates:
             candidates.append(p)
+            source[p] = 'harness-task'
     # Same attribution order the pre-commit hook uses for source changes
     # (HARNESS_TASK -> .git/harness-current-task -> the only record directory).
     # The old "newest summary on disk" fallback bound ANY recent review to this
@@ -182,6 +209,7 @@ def main():
                         p = os.path.join(root, '.harness', 'changes', first, 'summary.md')
                         if os.path.isfile(p):
                             candidates.append(p)
+                            source[p] = 'pointer'
         except Exception:
             pass
     if not candidates:
@@ -190,17 +218,23 @@ def main():
         # more summaries without a pointer are a refusal, not a lookup.
         if len(found) == 1:
             candidates.append(found[0])
+            source[found[0]] = 'single-record'
 
-    note, note_from = '', ''
+    valid = []
     for c in candidates:
         v = get_note(c)
         if v is None:
             continue
         if len(v) < 4 or re.match(r'(?i)^todo', v):
             continue
-        # prefer the most detailed note when several summaries are candidates
-        if len(v) > len(note):
-            note, note_from = v, c
+        valid.append((c, v))
+    note, note_from = '', ''
+    if valid:
+        commit_valid = [(c, v) for c, v in valid if c in in_commit]
+        pool = commit_valid if commit_valid else valid
+        for c, v in pool:
+            if len(v) > len(note):
+                note, note_from = v, c
 
     print('[INFO] SQL lines in staged source: %d' % len(sql))
     for h in hot:
@@ -210,7 +244,19 @@ def main():
     if note:
         label = os.path.basename(os.path.dirname(note_from))
         where = 'in this commit' if note_from in in_commit else 'on disk, not in this commit'
-        print('[PASS] sql_review (%s, %s): %s' % (label, where, note))
+        bound_by = source.get(note_from, 'unknown')
+        tracked = summary_tracked(root, label)
+        rt = records_tracked(root)
+        if rt and not tracked:
+            print('[FAIL] sql_review came from .harness/changes/%s/summary.md, which is not tracked by git.' % label)
+            print('       Commit the summary first (or include it in this commit), then commit the SQL.')
+            print('       If records are intentionally local, set recordsTracked=false and say why.')
+            return 1
+        if not rt and not tracked:
+            print('[WARN] recordsTracked=false: binding to an on-disk, untracked sql_review')
+        if bound_by in ('pointer', 'single-record'):
+            print('[WARN] sql_review bound via %s; pass HARNESS_TASK=%s to confirm the binding.' % (bound_by, label))
+        print('[PASS] sql_review (%s, %s; bound by %s): %s' % (label, where, bound_by, note))
         return 0
 
     if not candidates:

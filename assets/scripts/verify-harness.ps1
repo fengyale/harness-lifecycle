@@ -568,16 +568,38 @@ if ($gitDir) {
 # not imply the audit ran. An ignored record directory without the declaration
 # is reported too, because that configuration can never satisfy the gate.
 $recordsTracked = $true
-if ($cfg -and ($cfg.PSObject.Properties.Name -contains 'recordsTracked')) {
-    $recordsTracked = [bool]$cfg.recordsTracked
+$harnessTracked = $true
+if ($cfg) {
+    if ($cfg.PSObject.Properties.Name -contains 'recordsTracked') {
+        $recordsTracked = [bool]$cfg.recordsTracked
+    }
+    if (($cfg.PSObject.Properties.Name -contains 'harnessTracked') -and $cfg.harnessTracked -eq $false) {
+        $harnessTracked = $false
+    }
 }
 if (-not $recordsTracked) {
     Add-Result 'gate' 'WARN' 'recordsTracked=false: the summary-order audit is off by declaration'
+} elseif (-not $harnessTracked) {
+    Add-Result 'gate' 'WARN' 'recordsTracked=true but harnessTracked=false: records cannot be committed, so the summary-order gate is off. Set recordsTracked=false (and say why) or track .harness/scripts.'
 } elseif (Get-Command git -ErrorAction SilentlyContinue) {
     try {
         & git -C $rootPath check-ignore -q -- '.harness/changes/__probe__' 2>$null
         if ($LASTEXITCODE -eq 0) {
             Add-Result 'gate' 'WARN' '.harness/changes is ignored by .gitignore: the summary-order audit cannot see committed records'
+        } else {
+            $changesDir = Join-Path $rootPath '.harness\changes'
+            $diskSummaries = @()
+            if (Test-Path -LiteralPath $changesDir) {
+                $diskSummaries = @(Get-ChildItem -LiteralPath $changesDir -Recurse -Filter 'summary.md' -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Directory.Name -ne '_template' })
+            }
+            if ($diskSummaries.Count -gt 0) {
+                $trackedSummaries = @(& git -C $rootPath -c core.quotepath=false ls-files -- '.harness/changes' 2>$null |
+                    Where-Object { $_ -match '^\.harness/changes/[^/]+/summary\.md$' })
+                if ($trackedSummaries.Count -eq 0) {
+                    Add-Result 'gate' 'WARN' "$($diskSummaries.Count) record(s) exist on disk but none is tracked by git: the summary-order gate cannot fire. Commit the summaries, or set recordsTracked=false (and say why)."
+                }
+            }
         }
     } catch { }
 }

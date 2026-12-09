@@ -733,6 +733,34 @@ if ($bindCode3 -ne 0) { Write-Host $bindOut3.TrimEnd() }
 if ($ptrOrig) { [System.IO.File]::WriteAllText($ptrFile, $ptrOrig, (New-Object System.Text.UTF8Encoding($false))) } else { Remove-Item -LiteralPath $ptrFile -Force -ErrorAction SilentlyContinue }
 Remove-Item -LiteralPath $diffPath -Force -ErrorAction SilentlyContinue
 [System.IO.File]::WriteAllText($sqlSummaryA, $sumAOrig, (New-Object System.Text.UTF8Encoding($false)))
+
+# recordsTracked=true must refuse an on-disk-only review: a summary under a new
+# feature directory that is neither in HEAD nor in the index cannot answer for
+# this SQL change.
+$cfgPathA = "$proj\scripts\harness-required.json"
+$cfgOrigA = [System.IO.File]::ReadAllText($cfgPathA, [System.Text.Encoding]::UTF8)
+$untrackedDir = "$proj\.harness\changes\untracked-task"
+New-Item -ItemType Directory -Force -Path $untrackedDir | Out-Null
+[System.IO.File]::WriteAllText("$untrackedDir\summary.md", ("# untracked`r`n" + $noteLine + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+[System.IO.File]::WriteAllText($diffPath, (@('diff --git a/Untracked.sql b/Untracked.sql', '--- a/Untracked.sql', '+++ b/Untracked.sql', '@@ -0,0 +1 @@', '+select * from t_untracked') -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+[System.IO.File]::WriteAllText($ptrFile, "untracked-task`n", (New-Object System.Text.UTF8Encoding($false)))
+Remove-Item Env:HARNESS_TASK -ErrorAction SilentlyContinue
+$untrOut = & powershell -NoProfile -ExecutionPolicy Bypass -File $gateScript -Root $proj -DiffFile $diffPath 2>&1 | Out-String
+$untrCode = $LASTEXITCODE
+Expect 'an on-disk, untracked review is refused when recordsTracked=true' $untrCode 1
+if ($untrOut -match 'not tracked by git') { Write-Host 'ok: the refusal names the untracked summary' }
+else { Write-Host 'BAD: untracked review was not named' -ForegroundColor Red; $fail++ }
+$cfgFalseA = $cfgOrigA -replace '("recordsTracked"\s*:\s*)true', '${1}false'
+[System.IO.File]::WriteAllText($cfgPathA, $cfgFalseA, (New-Object System.Text.UTF8Encoding($false)))
+$untrOut2 = & powershell -NoProfile -ExecutionPolicy Bypass -File $gateScript -Root $proj -DiffFile $diffPath 2>&1 | Out-String
+$untrCode2 = $LASTEXITCODE
+Expect 'recordsTracked=false allows a local-only review' $untrCode2 0
+if ($untrOut2 -match 'recordsTracked=false') { Write-Host 'ok: local-only binding is a WARN under recordsTracked=false' }
+else { Write-Host 'BAD: recordsTracked=false warning missing' -ForegroundColor Red; $fail++ }
+[System.IO.File]::WriteAllText($cfgPathA, $cfgOrigA, (New-Object System.Text.UTF8Encoding($false)))
+Remove-Item -LiteralPath $untrackedDir -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $diffPath -Force -ErrorAction SilentlyContinue
+if ($ptrOrig) { [System.IO.File]::WriteAllText($ptrFile, $ptrOrig, (New-Object System.Text.UTF8Encoding($false))) } else { Remove-Item -LiteralPath $ptrFile -Force -ErrorAction SilentlyContinue }
 Remove-Item -LiteralPath "$proj\.harness\changes\other-task" -Recurse -Force -ErrorAction SilentlyContinue
 
 # The .py mirror must agree with the .ps1 on the same scenarios. CI is
@@ -759,6 +787,18 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
     $pyCode3 = $LASTEXITCODE
     Expect 'py: the task pointer binds the right record' $pyCode3 0
     if ($pyCode3 -ne 0) { Write-Host $pyOut3.TrimEnd() }
+    # py parity: an untracked review is refused when recordsTracked=true
+    $pyUntrackedDir = "$proj\.harness\changes\untracked-task"
+    New-Item -ItemType Directory -Force -Path $pyUntrackedDir | Out-Null
+    [System.IO.File]::WriteAllText("$pyUntrackedDir\summary.md", ("# untracked`r`n" + $noteLine + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllText($ptrFile, "untracked-task`n", (New-Object System.Text.UTF8Encoding($false)))
+    $pyUntr = & python "$proj\scripts\sql-review-gate.py" --root $proj --diff-file $diffPath 2>&1 | Out-String
+    $pyUntrCode = $LASTEXITCODE
+    Expect 'py: an on-disk, untracked review is refused' $pyUntrCode 1
+    if ($pyUntr -match 'not tracked by git') { Write-Host 'ok: py refusal names the untracked summary' }
+    else { Write-Host 'BAD: py refusal did not name the untracked summary' -ForegroundColor Red; $fail++ }
+    Remove-Item -LiteralPath $pyUntrackedDir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $ptrFile -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $ptrFile -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $diffPath -Force -ErrorAction SilentlyContinue
     [System.IO.File]::WriteAllText($sqlSummaryA, $sumAOrig, (New-Object System.Text.UTF8Encoding($false)))

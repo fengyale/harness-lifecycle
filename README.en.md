@@ -111,6 +111,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-git-hooks.ps
 Three hooks:
 
 - `pre-commit`: red-line scan (new lines only; the diff mode validates `-U0` / `--cached` and fails with the exact rerun command when used wrong), SQL review, summary fields plus the acceptance / impact / task sections, and the L1 claim check;
+- SQL review binding: this commit's summary → `HARNESS_TASK` → task pointer → the only record. With `recordsTracked: true` the selected summary must be tracked by git; an on-disk-only review is refused. Pointer / single-record binding prints a WARN asking for `HARNESS_TASK` confirmation;
 - `post-commit`: records whether the commit was covered by the gate, used for the bypass rate;
 - `pre-merge-commit`: merge commits go through the same gate.
 

@@ -1031,6 +1031,27 @@ if ($mtStrictOut -match '\[FAIL\]\s+module-triggers') {
     Write-Host 'ok: moduleTriggerStrict turns the trigger warning into a failure'
 } else { Write-Host 'BAD: moduleTriggerStrict did not fail' -ForegroundColor Red; Write-Host $mtStrictOut; $script:fail++ }
 
+Step 'verify-harness flags recordsTracked without tracked records'
+$trChanges = Join-Path $trProj '.harness\changes\demo'
+New-Item -ItemType Directory -Force -Path $trChanges | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $trChanges 'summary.md'), "# demo`r`n", (New-Object System.Text.UTF8Encoding($false)))
+$recOut = Invoke-Harness "$trProj\scripts\verify-harness.ps1" @{ Root = $trProj } | Out-String
+if ($recOut -match 'record\(s\) exist on disk but none is tracked') {
+    Write-Host 'ok: on-disk records without a tracked summary are warned'
+} else { Write-Host 'BAD: untracked records were not warned' -ForegroundColor Red; Write-Host $recOut; $script:fail++ }
+$trCfgPath = "$trProj\scripts\harness-required.json"
+$trCfg = (Get-Content -LiteralPath $trCfgPath -Raw -Encoding UTF8) | ConvertFrom-Json
+$trCfg | Add-Member -NotePropertyName harnessTracked -NotePropertyValue $false -Force
+[System.IO.File]::WriteAllText($trCfgPath, (($trCfg | ConvertTo-Json -Depth 10) + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+$comboOut = Invoke-Harness "$trProj\scripts\verify-harness.ps1" @{ Root = $trProj } | Out-String
+if ($comboOut -match 'recordsTracked=true but harnessTracked=false') {
+    Write-Host 'ok: recordsTracked=true with harnessTracked=false is called out'
+} else { Write-Host 'BAD: the recordsTracked/harnessTracked conflict was not named' -ForegroundColor Red; Write-Host $comboOut; $script:fail++ }
+$hookText = Get-Content -LiteralPath "$proj\.git\hooks\pre-commit" -Raw -Encoding UTF8
+if ($hookText -match 'change-record gate is off') {
+    Write-Host 'ok: the installed hook warns when records are on disk but not in HEAD'
+} else { Write-Host 'BAD: the hook lost the not-committed warning' -ForegroundColor Red; $script:fail++ }
+
 Step 'uninstall removes all three hooks'
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$proj\scripts\uninstall-harness.ps1" -Root $proj | Out-Null
 foreach ($h in @('pre-commit','post-commit','pre-merge-commit')) {
