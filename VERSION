@@ -1,7 +1,15 @@
-HARNESS-LIFECYCLE VERSION 1.38.7
+HARNESS-LIFECYCLE VERSION 1.38.8
 
 changelog
 ---------
+1.38.8  (SQL 评审绑定要求已入库，并暴露 recordsTracked 冲突)
+- sql-review-gate（PS / Python 双实现）：SQL 评审绑定先选本提交 summary，再按 HARNESS_TASK -> 指针 -> 唯一记录；本提交 summary 优先于隐式绑定
+- recordsTracked=true 时，选中的 summary 必须已入库（index / HEAD）；仅磁盘的评审直接 FAIL，提示先提交 summary 或改 recordsTracked=false
+- recordsTracked=false 时允许本地评审，但输出 WARN；指针 / 唯一记录绑定也输出 WARN，提示 HARNESS_TASK 确认
+- verify-harness：新增 recordsTracked 与 harnessTracked 冲突、以及「记录在盘上但未入库」的 WARN
+- pre-commit：HEAD 与本次提交都没有记录时打印 WARN，不再只写 assoc_skip 静默跳过
+- gate-auto / regression 增加未入库拒绝、recordsTracked=false 放行、配置冲突和 hook 提示的回归用例
+
 1.38.7  (触发词校验与解析口径对齐：斜杠/空白 token 报错)
 - verify-harness：module-triggers 与 harness-plan 使用同一套分隔符（逗号 / 分号 / 顿号 / 中文逗号、分号）切词
 - 触发词 token 内含斜杠、反斜杠或空白时报 WARN；moduleTriggerStrict: true 时升 FAIL，并提示改用逗号/顿号/分号或一行一个
