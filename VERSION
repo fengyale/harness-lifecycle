@@ -1,7 +1,16 @@
-HARNESS-LIFECYCLE VERSION 1.38.8
+HARNESS-LIFECYCLE VERSION 1.38.9
 
 changelog
 ---------
+1.38.9  (summary 模板拆成干净骨架，标题自动写特性名)
+- _template/summary.md 拆成干净骨架：删除 > 使用说明与「分两段写」，只保留字段、章节、占位行
+- 使用说明移到 _template/README.md（升级自动安装/更新），记录里不再出现模板说明
+- harness-start：H1 自动写成「# 实际特性名 变更记录」；提示改为替换占位符、删除不适用小节
+- check-summary：标题为空或含尖括号占位符时 FAIL；其他字段校验不变
+- request-analysis / coding-skill / 开发流程规范 / AGENTS 启动块同步「干净记录」口径
+- package-contract：lesson/delivery 契约改指 _template/README.md，新增 summary-template-clean 契约
+- 测试补：标题生成、占位符标题拒绝、真实模板刷新断言
+
 1.38.8  (SQL 评审绑定要求已入库，并暴露 recordsTracked 冲突)
 - sql-review-gate（PS / Python 双实现）：SQL 评审绑定先选本提交 summary，再按 HARNESS_TASK -> 指针 -> 唯一记录；本提交 summary 优先于隐式绑定
 - recordsTracked=true 时，选中的 summary 必须已入库（index / HEAD）；仅磁盘的评审直接 FAIL，提示先提交 summary 或改 recordsTracked=false
