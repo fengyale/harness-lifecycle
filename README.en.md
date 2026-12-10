@@ -58,14 +58,14 @@ Output:
 [PASS] version    VERSION and releases.json both say <version>
 [PASS] structure  required files present, package-only files absent
 [PASS] markers    25 template skill(s) carry balanced package/project blocks; 2 harness:upgrade block(s) well formed
-[PASS] contract   98 rule/script/doc contract(s) hold
+[PASS] contract   100 rule/script/doc contract(s) hold
 [PASS] docs       README counts, reference numbers and page version match the files
 [PASS] smoke      install -> stage 4 -> unfilled summary rejected -> SQL missing/hollow/no-op probes -> uninstall, in a temp copy
 
 package gate: OPEN
 ```
 
-The 98 contracts check one thing, whether the same rule reads identically in scripts, JSON, `SKILL.md`, `AGENTS.md` and rule files. Changing one copy and leaving the others behind is how this category usually breaks.
+The 100 contracts check one thing, whether the same rule reads identically in scripts, JSON, `SKILL.md`, `AGENTS.md` and rule files. Changing one copy and leaving the others behind is how this category usually breaks.
 
 Run the behavioural tests:
 
@@ -216,6 +216,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 
 One command does four things: prints the `harness-plan` context pack (module cards, mandatory skills, expected gates, tables / interfaces), creates the `summary.md` skeleton from the template with `flow` / `touched_modules` pre-filled, runs `stage-gate.ps1 -Stage 1`, and writes `.git/harness-task-started` on success. A failed Stage 1 writes no marker and exits non-zero — do not Edit/Write source code in that state. A second run for the same feature never overwrites the record; it prints a read-only resume summary, runs only Stage 1 by default, and runs `-All` only with `-ResumeFull` (which may compile / test).
 
+`summary.md` is a clean skeleton; the filling guide lives in `.harness/changes/_template/README.md`. `harness-start` writes the real feature into the H1; replace every placeholder, delete unused sections, and keep template prose out of the record.
+
 | Flag | Purpose |
 | --- | --- |
 | `-Investigation` | read-only investigation record: `flow: L1` + `record_kind: investigation` + `delivery_status: 不适用`; the acceptance / impact / task sections are not required |
@@ -355,7 +357,7 @@ The case is a 12-module Java system with 182 legacy violations and 2 test files.
 
 ## Difference from template packs
 
-A template pack assumes you know what you need and hands you a set of files. This gathers evidence first, then decides, and ships gates that block, field checks and metrics. A template pack does not check itself; this repository has its own pre-commit, 98 cross-file contracts and behavioural tests.
+A template pack assumes you know what you need and hands you a set of files. This gathers evidence first, then decides, and ships gates that block, field checks and metrics. A template pack does not check itself; this repository has its own pre-commit, 100 cross-file contracts and behavioural tests.
 
 ## Platforms and limits
 

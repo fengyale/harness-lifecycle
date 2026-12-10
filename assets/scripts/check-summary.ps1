@@ -433,6 +433,18 @@ function Test-LegacyRecord {
     return ($dm.Groups[1].Value -lt $script:legacyBefore)
 }
 
+# A generated record must carry a real title. The template used to ship
+# "# <feature> change record", and agents often left that placeholder in place
+# while filling the fields below, so the gate now rejects it. Legacy records
+# exempted at final are skipped: they predate the title convention.
+if (-not ($Stage -eq 'final' -and (Test-LegacyRecord))) {
+    $titleMatch = [regex]::Match($script:text, '(?m)\A#{1,6}[ \t]*(.+)$')
+    $titleText = if ($titleMatch.Success) { $titleMatch.Groups[1].Value.Trim() } else { '' }
+    if (-not $titleText -or $titleText -match '[<>]') {
+        Add-Fail 'title' 'missing or still a template placeholder (set the H1 to the real feature name)'
+    }
+}
+
 # Delivery status is the terminal state of the record: "delivered but not
 # committed", "committed but not deployed", "deployed", or "not applicable". The
 # allowed words are Chinese, so they live in harness-required.json. A status of

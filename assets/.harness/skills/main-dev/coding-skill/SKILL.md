@@ -49,7 +49,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 -F
 | 命令结果 | 下一步 |
 | --- | --- |
 | `READY` 且输出 `DECLARE: record=...` | 记录已在盘，进入步骤 1 |
-| `[FAIL] summary-exists`（带 `[HINT]`） | **先加载 `request-analysis`**：复制**整个** `_template/summary.md`（保留第二阶段字段位）并写三节 + 假设与待确认 → `check-summary.ps1 -Feature 特性名 -Stage initial` → 单独提交一次 → 再回来 |
+| `[FAIL] summary-exists`（带 `[HINT]`） | **先加载 `request-analysis`**：优先用 `harness-start` 生成记录（或复制 `_template/summary.md` 干净骨架，保留第二阶段字段位）；标题写成实际特性名，替换所有占位符、删除不适用小节，不要保留模板说明（规则见 `_template/README.md`）→ `check-summary.ps1 -Feature 特性名 -Stage initial` → 单独提交一次 → 再回来 |
 | 档位 `L1` | 先在 `.harness/changes/_small.md` 追加一行，和代码一起提交 |
 | 档位 `L0` | 声明「L0：纯文档 / 注释 / 格式，无记录」，再改 |
 | 记录已填完、准备收尾 | 跑 `scripts\stage-gate.ps1 -All -Feature 特性名`；只跑某个 `-Stage` 不算收尾 |

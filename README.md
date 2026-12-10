@@ -58,14 +58,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify-package.ps1
 [PASS] version    VERSION and releases.json both say <version>
 [PASS] structure  required files present, package-only files absent
 [PASS] markers    25 template skill(s) carry balanced package/project blocks; 2 harness:upgrade block(s) well formed
-[PASS] contract   98 rule/script/doc contract(s) hold
+[PASS] contract   100 rule/script/doc contract(s) hold
 [PASS] docs       README counts, reference numbers and page version match the files
 [PASS] smoke      install -> stage 4 -> unfilled summary rejected -> SQL missing/hollow/no-op probes -> uninstall, in a temp copy
 
 package gate: OPEN
 ```
 
-98 条契约只查一件事，同一条规则在脚本、JSON、`SKILL.md`、`AGENTS.md` 和规则文件里是否一致。这类改动最常见的失手方式，是改一处、漂五处。
+100 条契约只查一件事，同一条规则在脚本、JSON、`SKILL.md`、`AGENTS.md` 和规则文件里是否一致。这类改动最常见的失手方式，是改一处、漂五处。
 
 再看行为测试：
 
@@ -217,6 +217,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 
 一条命令做完四件事：打印 `harness-plan` 的上下文包（相关模块卡、必上技能、预计门禁、涉及表 / 接口）、按模板建 `summary.md` 骨架并预填 `flow` / `touched_modules`、跑 `stage-gate.ps1 -Stage 1`、通过后写 `.git/harness-task-started`。Stage 1 不过就不写 marker、退出码非 0，此时不得 Edit/Write 源码。同一特性再次运行不会覆盖记录，只打印只读进度摘要；默认只跑 `-Stage 1`，需要完整结果加 `-ResumeFull` 才跑 `-All`（`-All` 会真跑编译 / 测试）。
 
+`summary.md` 是干净骨架：填写说明在 `.harness/changes/_template/README.md`。`harness-start` 会把标题写成实际特性名；提交前替换所有占位符、删掉不适用的小节，不要把模板说明留在记录里。
+
 | 参数 | 用途 |
 | --- | --- |
 | `-Investigation` | 只读排查型记录：`flow: L1` + `record_kind: investigation` + `delivery_status: 不适用`，验收 / 影响 / 任务三节不强制 |
@@ -356,7 +358,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 
 ## 和模板包的区别
 
-模板包假设你知道自己要什么，交给你一组文件。这里先从项目取证再决定该有什么，交付的是能拦人的门禁、字段校验和度量。模板包不检查自己，这个仓库有自己的 pre-commit、98 条跨文件契约和行为测试。
+模板包假设你知道自己要什么，交给你一组文件。这里先从项目取证再决定该有什么，交付的是能拦人的门禁、字段校验和度量。模板包不检查自己，这个仓库有自己的 pre-commit、100 条跨文件契约和行为测试。
 
 ## 平台与限制
 

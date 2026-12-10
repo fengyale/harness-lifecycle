@@ -1145,7 +1145,7 @@ foreach ($ver in @('1.31.20', '1.31.22')) {
         ($cfgReal.PSObject.Properties.Name -contains 'requireTaskStart') -and ($cfgReal.requireTaskStart -eq $true))
 
     $tplReal = [System.IO.File]::ReadAllText("$dst\.harness\changes\_template\summary.md", [System.Text.Encoding]::UTF8)
-    Check ("real " + $ver + " template refreshed") ($tplReal -match 'Gate result: BLOCKED')
+    Check ("real " + $ver + " template refreshed") ($tplReal -match 'flow: <L2')
     Check ("real " + $ver + " flow rules left untouched (MANUAL)") (
         [System.IO.File]::ReadAllText($flowPath, [System.Text.Encoding]::UTF8) -eq $flowBefore)
     Check ("real " + $ver + " report marks agents-start-command ACTIVE") ($outReal -match '\[ACTIVE\]\s+agents-start-command')

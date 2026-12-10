@@ -83,8 +83,17 @@ function Get-GitDir {
 }
 
 # Replace only the template slots, never the surrounding prose.
+# Chinese word for the generated H1; built from code points so this file stays
+# pure ASCII (PS 5.1 parses a BOM-less .ps1 as ANSI).
+$cnChangeRecord = -join ([char]0x53D8, [char]0x66F4, [char]0x8BB0, [char]0x5F55)
+
 function Set-SummaryPrefill {
-    param([string]$Text, [string]$FlowValue, [string]$ModulesValue, [string]$ModulesSource)
+    param([string]$Text, [string]$FlowValue, [string]$ModulesValue, [string]$ModulesSource, [string]$FeatureName)
+    # The template is a clean skeleton; set the H1 to the real feature so a
+    # generated record never keeps the generic title.
+    if ($FeatureName) {
+        $Text = $Text -replace '\A#[ \t]+[^\r\n]*', ('# ' + $FeatureName + ' ' + $cnChangeRecord)
+    }
     $t = $Text -replace '(?m)(?<![A-Za-z0-9_\-])flow:\s*<[^>\r\n]*>', ('flow: ' + $FlowValue)
     $t = $t -replace '(?m)(?<![A-Za-z0-9_\-])touched_modules:\s*<[^>\r\n]*>', ('touched_modules: ' + $ModulesValue)
     # Provenance lets stage-gate tell a plan guess from a confirmed list. A plan
@@ -623,7 +632,7 @@ function Invoke-Start {
         }
         $text = [System.IO.File]::ReadAllText($template, [System.Text.Encoding]::UTF8)
         $modulesSourceValue = if ($modulesSource -eq 'plan hint') { 'plan' } else { 'manual' }
-        $text = Set-SummaryPrefill -Text $text -FlowValue $effectiveFlow -ModulesValue $modulesValue -ModulesSource $modulesSourceValue
+        $text = Set-SummaryPrefill -Text $text -FlowValue $effectiveFlow -ModulesValue $modulesValue -ModulesSource $modulesSourceValue -FeatureName $FeatureName
         if ($Investigation) { $text = Add-InvestigationFields -Text $text }
         $dir = Split-Path -Parent $summaryPath
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
@@ -635,9 +644,9 @@ function Invoke-Start {
         }
         Write-Host ('      pre-filled flow: ' + $effectiveFlow + ' / touched_modules: ' + $modulesValue + $sourceNote)
         if ($Investigation) {
-            Write-Host '      fill loaded_skills and the conclusion; acceptance / impact / tasks are not required'
+            Write-Host '      replace remaining <...> placeholders and delete unused sections; keep the record clean'
         } else {
-            Write-Host '      fill loaded_skills / acceptance / impact / tasks, then re-run this command'
+            Write-Host '      replace remaining <...> placeholders and delete unused sections; the title is already set to the feature name'
         }
     } else {
         Write-Host ('[KEEP] existing record not overwritten: ' + $summaryPath) -ForegroundColor DarkGray
@@ -755,6 +764,7 @@ function Invoke-StartSelfTest {
         $text = ''
         if (Test-Path -LiteralPath $sp) { $text = [System.IO.File]::ReadAllText($sp, [System.Text.Encoding]::UTF8) }
         Assert-Case 'flow is pre-filled from -Flow' ($text -match '(?m)(?<![A-Za-z0-9_\-])flow: L2')
+        Assert-Case 'the generated title names the feature' ($text -match ('(?m)\A# demo ' + $cnChangeRecord))
         Assert-Case 'touched_modules is pre-filled from -Modules' ($text -match '(?m)(?<![A-Za-z0-9_\-])touched_modules: a, b')
         Assert-Case 'no marker after a failed stage 1' (-not (Test-Path -LiteralPath $marker))
 

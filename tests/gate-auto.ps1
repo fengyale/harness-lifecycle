@@ -103,6 +103,16 @@ Expect 'flow "L2 (standard)"' $cliInitialCode 0
 Invoke-Harness "$proj\scripts\check-summary.ps1" @{ Root = $proj; Feature = 'demo'; Stage = 'initial'; Quiet = $true } | Out-Null
 Expect 'in-process check-summary agrees with -File' $LASTEXITCODE $cliInitialCode
 
+# The H1 must name the feature, not keep the template placeholder. Fields being
+# filled does not excuse a placeholder title.
+$sumPathTitle = "$proj\.harness\changes\demo\summary.md"
+$sumGoodTitle = [System.IO.File]::ReadAllText($sumPathTitle, [System.Text.Encoding]::UTF8)
+$sumBadTitle = $sumGoodTitle -replace '(?m)\A#.*$', '# <feature> change record'
+[System.IO.File]::WriteAllText($sumPathTitle, $sumBadTitle, (New-Object System.Text.UTF8Encoding($false)))
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$proj\scripts\check-summary.ps1" -Root $proj -Feature demo -Stage initial 2>&1 | Out-Null
+Expect 'a placeholder title is rejected' $LASTEXITCODE 1
+[System.IO.File]::WriteAllText($sumPathTitle, $sumGoodTitle, (New-Object System.Text.UTF8Encoding($false)))
+
 # The assumption section is new: a template slot fails, while an older record
 # that has no such section is only warned about (upgrade must not go red).
 Step 'assumption section is checked at initial'

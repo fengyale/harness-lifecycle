@@ -179,7 +179,7 @@
     },
     {
       "id": "summary-lesson-rule",
-      "file": "assets/.harness/changes/_template/summary.md",
+      "file": "assets/.harness/changes/_template/README.md",
       "pattern": "corrections ≥ 1",
       "forbid": "corrections 为 0 时才填",
       "why": "check-summary 的规则是 corrections>0 时 lesson_id 必填；模板写反会让人漏填到阶段 10 才失败。"
@@ -337,6 +337,12 @@
       "why": "模板按 initial / final 分段，才不会诱导一次成稿；两段必须与 check-summary 的两档一致。"
     },
     {
+      "id": "summary-template-clean",
+      "file": "assets/.harness/changes/_template/summary.md",
+      "forbid": "分两段写",
+      "why": "summary.md 是产物骨架，不能把填写说明留在记录里；使用说明放在同目录 README.md，避免 agent 只填最小集后把模板正文一起提交。"
+    },
+    {
       "id": "summary-order-in-flow",
       "file": "assets/.harness/rules/开发流程规范.md",
       "pattern": "初始 summary 必须单独提交一次",
@@ -398,9 +404,9 @@
     },
     {
       "id": "delivery-not-applicable-in-template",
-      "file": "assets/.harness/changes/_template/summary.md",
+      "file": "assets/.harness/changes/_template/README.md",
       "patterns": ["只给不会上线的改动", "上线后回写"],
-      "why": "summary 模板是 agent 填 delivery_status 时唯一在场的对齐文本；模板不写适用范围，agent 会继续选最省事的「不适用」。"
+      "why": "summary 模板说明是 agent 填 delivery_status 时唯一在场的对齐文本；模板不写适用范围，agent 会继续选最省事的「不适用」。"
     },
     {
       "id": "core-skill-stop-conditions",
@@ -496,8 +502,14 @@
     {
       "id": "summary-review-table",
       "file": "assets/.harness/changes/_template/summary.md",
-      "patterns": ["\\| 严重度 \\| 范围 \\| 状态 \\| 指纹 \\| 问题 \\| 证据 \\| 处置 \\|", "\\| - \\| - \\| 不适用 \\| - \\| 本次评审未发现问题 \\| 六维结论见上 \\| - \\|"],
-      "why": "模板必须给出表头与无问题行；否则每个项目都会自创格式，check-summary 无法校验。"
+      "patterns": ["\\| 严重度 \\| 范围 \\| 状态 \\| 指纹 \\| 问题 \\| 证据 \\| 处置 \\|"],
+      "why": "模板必须给出 7 列表头；否则每个项目都会自创格式，check-summary 无法校验。无问题行的写法放在同目录 README.md。"
+    },
+    {
+      "id": "summary-review-no-issue",
+      "file": "assets/.harness/changes/_template/README.md",
+      "pattern": "\\| - \\| - \\| 不适用 \\| - \\| 本次评审未发现问题 \\| 六维结论见上 \\| - \\|",
+      "why": "无问题行只应在没有发现时单独存在；放在说明里，避免模板同时带着占位行和无问题行。"
     },
     {
       "id": "review-ledger-config",
