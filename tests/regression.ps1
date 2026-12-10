@@ -326,6 +326,25 @@ if (-not $j.lessons.'small-lesson') { Write-Host "SMALL LESSON NOT COUNTED" -For
 $idx = Get-Content "$proj\.harness\lessons.md" -Raw -Encoding UTF8
 if ($idx -notmatch 'small-lesson') { Write-Host "LESSONS INDEX MISSING small-lesson" -ForegroundColor Red; $script:fail++ }
 
+Step 'metrics lists shortfalls and skips none markers'
+# A3+ used to be write-only: stage 6 checked that the section exists, but no
+# report ever surfaced its content, so a real gap disappeared when the task closed.
+$sfTaskDir = Join-Path $proj '.harness\changes\shortfall-demo'
+New-Item -ItemType Directory -Force -Path $sfTaskDir | Out-Null
+$sfSum = $tpl -replace '(?m)^- 本次暴露的短板：[^\r\n]*', '- 本次暴露的短板：方案对比清单缺失'
+Set-Content -LiteralPath (Join-Path $sfTaskDir 'summary.md') -Value $sfSum -Encoding UTF8
+$sfJson = Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj; Days = 14; Json = $true } | Out-String
+$sj = $sfJson | ConvertFrom-Json
+if (@($sj.shortfalls).Count -ne 1) { Write-Host "SHORTFALL COUNT IS NOT 1: $(@($sj.shortfalls).Count)" -ForegroundColor Red; $script:fail++ }
+if (@($sj.shortfalls).Count -ge 1 -and $sj.shortfalls[0].feature -ne 'shortfall-demo') { Write-Host "SHORTFALL ATTRIBUTED TO THE WRONG TASK" -ForegroundColor Red; $script:fail++ }
+$sfText = Invoke-Harness "$proj\scripts\metrics.ps1" @{ Root = $proj; Days = 14 } | Out-String -Width 4096
+if ($sfText -notmatch 'shortfalls recorded \(gap found') { Write-Host "SHORTFALL HEADER MISSING" -ForegroundColor Red; $script:fail++ }
+if ($sfText -notmatch 'shortfall-demo') { Write-Host "SHORTFALL NOT NAMED IN THE REPORT" -ForegroundColor Red; $script:fail++ }
+# The filled demo summary writes none for both lines; listing it would turn
+# every ordinary task into a finding.
+if ($sfText -match '本次暴露的短板：无') { Write-Host "NONE MARKER LISTED AS A SHORTFALL" -ForegroundColor Red; $script:fail++ }
+Remove-Item -LiteralPath $sfTaskDir -Recurse -Force
+
 Step '_small.md malformed rows are reported, not silently dropped'
 Add-Content -LiteralPath "$proj\.harness\changes\_small.md" -Value @(
     '| | broken | L1 | none | 1 | 0 | bad | demo | short |',

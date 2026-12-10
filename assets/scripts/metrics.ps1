@@ -231,6 +231,23 @@ if (Test-Path -LiteralPath $cfgPath) {
     } catch { }
 }
 
+# The shortfall section name and its "nothing to add" markers already live in
+# stage-gate-rules.json, where stage 6 reads them. Reuse that vocabulary instead
+# of adding a second copy to a new config key: two copies of the same Chinese
+# needle drift apart, and that drift is silent on both sides.
+$script:shortfallSection = @()
+$script:shortfallNone = @()
+$sgrPath = Join-Path $PSScriptRoot 'stage-gate-rules.json'
+if (Test-Path -LiteralPath $sgrPath) {
+    try {
+        $sgr = (Get-Content -LiteralPath $sgrPath -Raw -Encoding UTF8) | ConvertFrom-Json
+        if ($sgr.summarySections -and $sgr.summarySections.shortfall) {
+            $script:shortfallSection = @($sgr.summarySections.shortfall | ForEach-Object { [string]$_ })
+        }
+        if ($sgr.noneMarkers) { $script:shortfallNone = @($sgr.noneMarkers | ForEach-Object { [string]$_ }) }
+    } catch { }
+}
+
 function Get-ReviewCfgList {
     param([string]$Name)
     if (-not $script:reviewCfg) { return @() }
@@ -311,6 +328,40 @@ function Get-ReviewRows {
             Evidence = $vals[5]
             Disposition = $vals[6]
         }
+    }
+    return $rows
+}
+
+# The shortfall section records a gap that was found but not necessarily fixed.
+# Stage 6 only verifies that the section exists, so the text used to be written
+# once and never read again: a retrospective could not see it. List the rows
+# that carry a real gap; a none marker on the value side is a conclusion, not a
+# finding, so it is skipped. A marker inside real prose is not a conclusion.
+function Get-ShortfallRows {
+    param([string]$Text)
+    $rows = @()
+    if ($script:shortfallSection.Count -eq 0) { return $rows }
+    $body = Get-SectionBodyLines -Text $Text -Needles $script:shortfallSection
+    if ($null -eq $body) { return $rows }
+    foreach ($line in $body) {
+        $t = $line.Trim()
+        if (-not $t) { continue }
+        if ($t -match '^#{1,6}\s') { continue }
+        # Template leftovers are not findings.
+        if ($t -match '<[^>]*>') { continue }
+        $shown = $t -replace '^[-*]\s+', ''
+        # Drop the "label:" prefix so none markers compare against the value,
+        # not against a sentence that happens to contain the word.
+        $value = $shown -replace '^[^:\uFF1A]{1,40}[:\uFF1A]\s*', ''
+        $value = $value.Trim().Trim('`').Trim()
+        if (-not $value) { continue }
+        $isNone = $false
+        foreach ($n in $script:shortfallNone) {
+            if (-not $n) { continue }
+            if ($value.Equals([string]$n, [System.StringComparison]::OrdinalIgnoreCase)) { $isNone = $true; break }
+        }
+        if ($isNone) { continue }
+        $rows += [pscustomobject]@{ Text = $shown; Value = $value }
     }
     return $rows
 }
@@ -466,6 +517,7 @@ function Get-SummaryTasks {
             Lessons = $lessons
             LessonNotes = $lessonNotes
             ReviewRows = @(Get-ReviewRows $text)
+            Shortfalls = @(Get-ShortfallRows $text)
             HasCorrections = ($null -ne $corr)
             HasImpl = ($null -ne $impl)
             HasSkills = $hasSkillsField
@@ -771,6 +823,22 @@ $undatedEvents = @($allEvents | Where-Object { $null -eq $_.Date }).Count
 
 # ------------------------------------------------------------------ aggregate
 $tasks = @($stats.Tasks)
+
+# Flatten the per-task shortfall rows for the report. Windowed on purpose: a
+# retrospective asks "what is still open from this period", not "ever".
+$shortfallRows = @()
+foreach ($t in $tasks) {
+    foreach ($s in @($t.Shortfalls)) {
+        # L1 rows come from _small.md and carry no shortfall list at all.
+        if (-not $s) { continue }
+        $shortfallRows += [pscustomobject]@{
+            Feature = $t.Feature
+            Date = $(if ($null -ne $t.Date) { $t.Date.ToString('yyyy-MM-dd') } else { '-' })
+            Text = $s.Text
+        }
+    }
+}
+$shortfallRows = @($shortfallRows | Sort-Object @{Expression = { $_.Date }; Descending = $true }, @{Expression = { $_.Feature }; Descending = $false })
 $withCorr = @($stats.WithCorr)
 $totalCorr = $stats.TotalCorr
 $avgCorr = $stats.AvgCorr
@@ -1594,6 +1662,9 @@ if ($Json) {
             [pscustomobject]@{ fingerprint = $_.Fingerprint; severity = $_.Severity; first = $_.First; last = $_.Last; example = $_.Example }
         })
         reviewIndex = $reviewsPath
+        shortfalls = @($shortfallRows | ForEach-Object {
+            [pscustomobject]@{ feature = $_.Feature; date = $_.Date; text = $_.Text }
+        })
         smallRecordErrors = $smallBad
         days = $Days
         cutoff = $(if ($Days -gt 0) { $cutoff.ToString('yyyy-MM-dd') } else { $null })
@@ -1667,6 +1738,17 @@ if (-not $Quiet) {
             $mark = if ($promoted -contains $k) { '  (promoted)' } elseif ($lessonCounts[$k] -ge 2) { '  <- promote' } else { '' }
             Write-Host ("  {0,-32} {1}{2}" -f $k, $lessonCounts[$k], $mark)
         }
+    }
+    # A3+ records a gap, not a fix. Listing it turns a note nobody re-read into
+    # something a retrospective can act on; deciding whether it is still owed
+    # stays a human judgement (a gap may be accepted as-is).
+    if ($shortfallRows.Count -gt 0) {
+        Write-Host "shortfalls recorded (gap found, not necessarily fixed):"
+        foreach ($r in $shortfallRows) {
+            Write-Host ("  {0}  {1,-24} {2}" -f $r.Date, $r.Feature, $r.Text)
+        }
+    } else {
+        Write-Host "shortfalls recorded: (none)"
     }
     Write-Host ("review findings: P0={0} P1={1} P2={2}" -f $reviewTotals['P0'], $reviewTotals['P1'], $reviewTotals['P2'])
     if ($reviewRecurring.Count -gt 0) {
