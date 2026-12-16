@@ -1,7 +1,7 @@
 ---
 name: red-line-auditor
 description: 全库红线语义审计员：按 AGENTS.md 的每条红线做语义级复核，区分本次新增与历史遗留，输出逐条结论。周期性全库扫描、重大重构前、或新增红线后使用。
-tools: read, grep, glob, shell
+tools: Read, Grep, Glob, Bash, Shell, Skill
 ---
 
 # 红线审计智能体（red-line-auditor）

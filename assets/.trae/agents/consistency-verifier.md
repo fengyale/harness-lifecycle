@@ -1,7 +1,7 @@
 ---
 name: consistency-verifier
 description: 文档与代码的漂移检测员：核对 wiki、AGENTS.md 文件索引与技能里引用的路径是否和代码一致，输出带两边证据的差异清单。定期体检、较大变更后、或怀疑文档过时时使用。
-tools: read, grep, glob, shell
+tools: Read, Grep, Glob, Bash, Shell, Skill
 ---
 
 # 一致性核对智能体（consistency-verifier）

@@ -180,22 +180,45 @@ if ($contract) {
     }
     # Agent definitions are discovered through their frontmatter. A template
     # without name/description is invisible to the platform -- that is how the
-    # three subagents ended up "installed but only callable by hand".
+    # three subagents ended up "installed but only callable by hand". Tool names
+    # must match the platform's exact (capitalized) names: lowercase names such
+    # as "read, grep, glob, shell" are filtered out and leave only Skill, so a
+    # delegated reviewer cannot read the repo or run git diff.
     $agentTplDir = Join-Path $packageRoot 'assets\.trae\agents'
     if (Test-Path -LiteralPath $agentTplDir) {
         foreach ($af in @(Get-ChildItem -LiteralPath $agentTplDir -Filter '*.md' -File -Force)) {
             $head = [System.IO.File]::ReadAllLines($af.FullName, [System.Text.Encoding]::UTF8)
             $hasName = $false
             $hasDesc = $false
+            $toolsTokens = @()
             if ($head.Count -gt 0 -and $head[0].Trim() -eq '---') {
                 for ($i = 1; $i -lt $head.Count; $i++) {
                     if ($head[$i].Trim() -eq '---') { break }
                     if ($head[$i] -match '^name:\s*\S') { $hasName = $true }
                     if ($head[$i] -match '^description:\s*\S') { $hasDesc = $true }
+                    if ($head[$i] -match '^tools:\s*(.*)$') {
+                        $rawTools = $matches[1].Trim()
+                        if ($rawTools.Length -gt 0) {
+                            foreach ($t in ($rawTools -split ',')) {
+                                $tt = $t.Trim().Trim([char]34).Trim([char]39)
+                                if ($tt.Length -gt 0) { $toolsTokens += $tt }
+                            }
+                        } else {
+                            $j = $i + 1
+                            while ($j -lt $head.Count -and $head[$j] -match '^\s*-\s*(.+)$') {
+                                $tt = $matches[1].Trim().Trim([char]34).Trim([char]39)
+                                if ($tt.Length -gt 0) { $toolsTokens += $tt }
+                                $j++
+                            }
+                        }
+                    }
                 }
             }
             if (-not $hasName -or -not $hasDesc) {
                 Add-Result 'structure' 'FAIL' ("agent template needs name/description frontmatter: assets/.trae/agents/" + $af.Name)
+                $miss++
+            } elseif (-not (($toolsTokens -ccontains 'Read') -and (($toolsTokens -ccontains 'Grep') -or ($toolsTokens -ccontains 'Glob')))) {
+                Add-Result 'structure' 'FAIL' ("agent template needs platform tool names in tools: (e.g. Read, Grep, Glob, Bash): assets/.trae/agents/" + $af.Name)
                 $miss++
             }
         }

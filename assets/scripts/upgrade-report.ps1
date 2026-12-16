@@ -143,27 +143,63 @@ function Get-ReportItems {
     }
 
     # ------------------------------------------------ 4b agents frontmatter
-    # An old agent template without "tools:" can leave a sub-agent unable to
-    # read files. The file is project-owned (MANUAL), never MISSING.
+    # A sub-agent needs name/description to be discovered and tools: with the
+    # platform's exact tool names. Lowercase names such as "read, grep, glob,
+    # shell" match nothing and leave it with only Skill (no Read / no git).
+    # The file is project-owned (MANUAL), never MISSING.
     $agentDirs = @('.trae\agents', '.claude\agents', '.agents\agents', '.codebuddy\agents') |
         Where-Object { Test-Path -LiteralPath (Join-Path $RootPath $_) }
     if ($agentDirs.Count -eq 0) {
         Add-Item 'agents-frontmatter' 'MANUAL' 'no agents directory; delegation is optional (the platform decides)'
     } else {
+        $knownTools = @('Read', 'Write', 'Edit', 'MultiEdit', 'Grep', 'Glob', 'Bash', 'Shell', 'Skill', 'TodoWrite', 'WebFetch', 'WebSearch', 'LSP', 'Task', 'NotebookEdit', 'AskUserQuestion', 'SlashCommand', 'ExitPlanMode', 'BashOutput', 'KillShell')
         $noTools = @()
+        $badTools = @()
         foreach ($ad in $agentDirs) {
             foreach ($af in @(Get-ChildItem -LiteralPath (Join-Path $RootPath $ad) -Filter '*.md' -File -Force -ErrorAction SilentlyContinue)) {
                 $at = [System.IO.File]::ReadAllText($af.FullName, [System.Text.Encoding]::UTF8)
                 $fm = [regex]::Match($at, '(?s)\A---\r?\n(.*?)\r?\n---')
                 $hasTools = $false
-                if ($fm.Success) { $hasTools = ($fm.Groups[1].Value -match '(?m)^\s*tools\s*:') }
-                if (-not $hasTools) { $noTools += (($ad -replace '\\', '/') + '/' + $af.Name) }
+                $tokens = @()
+                if ($fm.Success) {
+                    $fmLines = @($fm.Groups[1].Value -split '\r?\n')
+                    for ($fi = 0; $fi -lt $fmLines.Count; $fi++) {
+                        if ($fmLines[$fi] -match '^\s*tools\s*:\s*(.*)$') {
+                            $hasTools = $true
+                            $raw = $matches[1].Trim()
+                            if ($raw.Length -gt 0) {
+                                foreach ($t in ($raw -split ',')) {
+                                    $tt = $t.Trim().Trim([char]34).Trim([char]39)
+                                    if ($tt.Length -gt 0) { $tokens += $tt }
+                                }
+                            } else {
+                                # YAML list form: tools: then "- Read" / "- Grep" lines.
+                                $fj = $fi + 1
+                                while ($fj -lt $fmLines.Count -and $fmLines[$fj] -match '^\s*-\s*(.+)$') {
+                                    $tt = $matches[1].Trim().Trim([char]34).Trim([char]39)
+                                    if ($tt.Length -gt 0) { $tokens += $tt }
+                                    $fj++
+                                }
+                            }
+                            break
+                        }
+                    }
+                }
+                $relPath = (($ad -replace '\\', '/') + '/' + $af.Name)
+                if (-not $hasTools) {
+                    $noTools += $relPath
+                } elseif (@($tokens | Where-Object { ($knownTools -ccontains $_) -or ($_ -cmatch '^mcp__') }).Count -eq 0) {
+                    $badTools += $relPath
+                }
             }
         }
-        if ($noTools.Count -gt 0) {
-            Add-Item 'agents-frontmatter' 'MANUAL' ('agent file(s) lack a tools: frontmatter; an old template may give sub-agents no Read permission: ' + ($noTools -join ', '))
+        $parts = @()
+        if ($noTools.Count -gt 0) { $parts += ('missing tools: frontmatter (sub-agents may get no Read permission): ' + ($noTools -join ', ')) }
+        if ($badTools.Count -gt 0) { $parts += ('tools names are not platform tool names; use Read, Grep, Glob, Bash (sub-agents get only Skill): ' + ($badTools -join ', ')) }
+        if ($parts.Count -gt 0) {
+            Add-Item 'agents-frontmatter' 'MANUAL' ($parts -join '; ')
         } else {
-            Add-Item 'agents-frontmatter' 'ACTIVE' 'every agent file declares tools: in its frontmatter'
+            Add-Item 'agents-frontmatter' 'ACTIVE' 'every agent file declares platform tool names in tools:'
         }
     }
 
@@ -337,15 +373,18 @@ function Invoke-UpgradeReportSelfTest {
         foreach ($id in @('harness-start', 'check-task-start', 'requireTaskStart', 'pre-commit-hook', 'agents-start-command', 'flow-start-command', 'summary-template', 'module-commands')) {
             Assert-Case ('filled fixture: ' + $id + ' is ACTIVE') ($stat[$id] -eq 'ACTIVE')
         }
-        # An old agent file without tools: is MANUAL; adding the line makes it ACTIVE.
+        # Missing tools or lowercase names are MANUAL; platform tool names are ACTIVE.
         $agentDir = Join-Path $proj '.trae\agents'
         New-Item -ItemType Directory -Force -Path $agentDir | Out-Null
         [System.IO.File]::WriteAllText((Join-Path $agentDir 'a.md'), ("---`nname: a`n---`n"), $utf8)
         $stat = Get-Statuses $proj
         Assert-Case 'agent without tools is MANUAL' ($stat['agents-frontmatter'] -eq 'MANUAL')
-        [System.IO.File]::WriteAllText((Join-Path $agentDir 'a.md'), ("---`nname: a`ntools: read`n---`n"), $utf8)
+        [System.IO.File]::WriteAllText((Join-Path $agentDir 'a.md'), ("---`nname: a`ntools: read, grep, glob, shell`n---`n"), $utf8)
         $stat = Get-Statuses $proj
-        Assert-Case 'agent with tools is ACTIVE' ($stat['agents-frontmatter'] -eq 'ACTIVE')
+        Assert-Case 'agent with lowercase tools is MANUAL' ($stat['agents-frontmatter'] -eq 'MANUAL')
+        [System.IO.File]::WriteAllText((Join-Path $agentDir 'a.md'), ("---`nname: a`ntools: Read, Grep, Glob, Bash`n---`n"), $utf8)
+        $stat = Get-Statuses $proj
+        Assert-Case 'agent with platform tools is ACTIVE' ($stat['agents-frontmatter'] -eq 'ACTIVE')
         Assert-Case 'filled fixture: -Strict exits 0' ((Invoke-Strict $proj) -eq 0)
     } finally {
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
