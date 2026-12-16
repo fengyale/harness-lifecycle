@@ -1,7 +1,14 @@
-HARNESS-LIFECYCLE VERSION 1.38.9
+HARNESS-LIFECYCLE VERSION 1.39.1
 
 changelog
 ---------
+1.39.1  (评审子智能体工具权限修复：tools 用平台工具名并自取证据)
+- 三个 agent 模板 tools 改用平台工具名（Read / Grep / Glob / Bash / Shell / Skill）；小写工具名会被平台过滤，子代理只剩 Skill
+- code-reviewer 输入契约改为「给范围、子代理自取证据」，工具不可用时显式降级，不凭印象评审
+- upgrade-report 的 agents-frontmatter 识别无效 tools 名并报 MANUAL，提示旧副本改用平台工具名
+- verify-package 校验模板 tools 含平台工具名；平台适配 / 质量分级 / SKILL 同步说明
+- 实测三个子代理已获得 Read / Grep / Glob / Shell 并能直接读取仓库文件
+
 1.38.9  (summary 模板拆成干净骨架，标题自动写特性名)
 - _template/summary.md 拆成干净骨架：删除 > 使用说明与「分两段写」，只保留字段、章节、占位行
 - 使用说明移到 _template/README.md（升级自动安装/更新），记录里不再出现模板说明
