@@ -27,6 +27,7 @@ AI writes code fast; delivery is slow. The bottleneck is rarely "it cannot write
 All six can be decided before delivery. Nobody had written the decision down. `AGENTS.md` is the index, skills carry the how, git hooks and stage gates are the exit check, and `metrics` shows the trend.
 
 > Deeper root-cause analysis: `references/核心论述.md`; the skill and gate behind each failure mode: `docs/usage-and-mechanism.html` section 3.
+> Why harness rather than a stronger model (the public "same model, harness only" comparison and its citation boundary): [overview · section 00](docs/overview.html).
 
 ## Scope and known limits
 
@@ -354,6 +355,10 @@ These outputs come from a real git repository with the gate installed.
 The case is a 12-module Java system with 182 legacy violations and 2 test files. How the gate went from "always BLOCKED" to actually blocking, and how the first lesson closed the loop, is all in there.
 
 → [Full case study (Chinese and English) with desensitised excerpts](docs/case-study/README.en.md)
+
+Seven-week runtime evidence (2026-10-27 → 2026-12-16, v1.39.1): gates enforce (60 scans / 6 blocked / 52 commits, 4 bypasses = 7.7%, 0 red-line violations on review), records are real (29 tasks, 26/26 summaries carry `flow` / `touched_modules`), lessons close the loop (46 ids, 5 promoted to `gate=stage10` checks, all PASS and no recurrence), trend `FLAT` (corrections 1.71→1.56, impl-level 1.14→0.78 in the latest 14-day window). Limits: lead time unknown (`.harness` untracked by design), one real project only, no pre-install baseline.
+
+→ [Seven-week runtime evidence (Chinese; A1–A7 verdicts, three-window metrics, boundaries, replay commands)](docs/case-study/evidence-2026-12.md)
 
 ## Difference from template packs
 

@@ -8,6 +8,8 @@
 >
 > **2026-12 真实项目回归（同一版本内的修复）**：红线扫描 diff 模式自校验（`-U0` / `--cached` 用错直接报错）、stage 4/7 自扫暂存增量、`audit-order` 三态判定与 `harnessTracked` 豁免、恢复摘要默认只跑 Stage 1（`-ResumeFull` 才跑 `-All`）、`verify-grounding` 内容哈希、升级脚本基线 hash。详见 [changelog](../VERSION)。
 >
+> **7 周真实运行证据（2026-10-27 → 2026-12-16，v1.39.1）**：29 个任务、60 次扫描、6 次拦截、4 次绕过、5 条教训晋升，A1–A7 逐项判定与三个窗口指标见 [evidence-2026-12.md](evidence-2026-12.md)。
+>
 > [English version](README.en.md)
 
 ---

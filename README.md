@@ -27,6 +27,7 @@ AI 写代码很快，交付慢。慢的地方大多不在"不会写"，而在下
 这六类都能在交付前判定，只是过去没人把判定条件写下来。`AGENTS.md` 给索引，技能给做法，git hook 与阶段门做出口校验，`metrics` 给趋势。
 
 > 更细的病根分析见 `references/核心论述.md`；每类失败对应的技能与门禁见 `docs/usage-and-mechanism.html` 第 3 节。
+> 为什么是 Harness 而不是更强的模型（「同一模型，只换 Harness」的公开对照与引用边界）见 [工作原理概览 · 第 00 节](docs/overview.html)。
 
 ## 适用边界与已知限制
 
@@ -355,6 +356,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\harness-start.ps1 `
 真实案例是一个 12 模块的 Java 系统，182 处存量违规，2 个测试文件。门禁怎么从"永远 BLOCKED"变成真的在拦人，第一个教训闭环怎么发生，都写在里面。
 
 → [案例全文（中/英）与脱敏附件](docs/case-study/README.md)
+
+7 周真实运行的核心结论（同一项目，2026-10-27 → 2026-12-16，v1.39.1；数据由项目内脚本实跑）：
+
+| 问题 | 结论 |
+| --- | --- |
+| 门禁在拦吗 | 60 次扫描 / 6 次拦截 / 52 次提交；4 次绕过（7.7%，近 14 天 0），复核内容层 0 红线违规 |
+| 记录在填吗 | 29 个任务；26/26 summary 有 `flow` / `touched_modules`，24/26 有 `loaded_skills` / `lesson_id` |
+| 教训闭环吗 | 46 个 `lesson_id`，5 条 ≥2 次全部晋升为 `gate=stage10` 检查；`check-lessons.ps1` 5 项 PASS，晋升后未复发 |
+| 变好了吗 | 近 14 天 vs 前 14 天：纠正 1.71→1.56，实现层 1.14→0.78；趋势 `FLAT`（样本小，不下强结论） |
+| 还差什么 | lead time 不可测（`.harness` 有意未入库）；只有 1 个真实项目；无装前基线 |
+
+→ [7 周运行证据页（A1–A7 判定、四窗口指标、边界与复现命令）](docs/case-study/evidence-2026-12.md)
 
 ## 和模板包的区别
 

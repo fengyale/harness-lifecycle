@@ -11,6 +11,8 @@
 >
 > **December 2026 regression pass (fixes within the same version)**: diff-mode guards in the red-line scanner (`-U0` / `--cached` misuse fails with the correct command), stage 4/7 self-scanning the staged increment, `audit-order` three-state detection with a `harnessTracked` opt-out, a resume view that runs only Stage 1 by default (`-ResumeFull` for `-All`), content hashes in `verify-grounding`, and baseline hashes recorded by the upgrader.
 >
+> **Seven-week runtime evidence (2026-10-27 → 2026-12-16, v1.39.1)**: 29 tasks, 60 scans, 6 blocked commits, 4 bypasses, 5 promoted lessons — per-item A1–A7 verdicts and three-window metrics are in [evidence-2026-12.md](evidence-2026-12.md) (Chinese).
+>
 > [中文版](README.md)
 
 ---
